@@ -1,3 +1,131 @@
+#pragma once
+// Student3.h - Modules 8 to 11
+#include "Common.h"
+#include "Student1.h"
+#include "Student2.h"
+
+// Module 8 - Dijkstra
+
+struct Route {
+    int path[MAX_ROUTE_LEN];
+    int length = 0;
+    int totalCost = 0;
+    bool found = false;
+    Route() {
+        for (int i = 0; i < MAX_ROUTE_LEN; i++)
+            path[i] = -1;
+    }
+};
+
+// Min-heap for Dijkstra.
+class PathHeap {
+private:
+    struct Entry {
+        int vertex;
+        int dist;
+    };
+    Entry* data_;
+    int capacity_, count_ = 0;
+    void siftUp(int i);
+    void siftDown(int i);
+    PathHeap(const PathHeap&) = delete;
+    PathHeap& operator=(const PathHeap&) = delete;
+
+public:
+    explicit PathHeap(int capacity);
+    ~PathHeap() { delete[] data_; }
+    void push(int vertex, int dist);
+    bool pop(int& vertex, int& dist);  // false if empty
+    bool isEmpty() const { return count_ == 0; }
+};
+
+class RouteFinder {
+private:
+    const SpaceGraph& graph_;
+    static const int INF = 1000000000;  // Unreachable distance
+    void runDijkstra(int source, int* dist, int* parent) const;
+    Route buildRoute(int source, int target, const int* dist, const int* parent) const;
+    RouteFinder(const RouteFinder&) = delete;
+    RouteFinder& operator=(const RouteFinder&) = delete;
+
+public:
+    explicit RouteFinder(const SpaceGraph& g) : graph_(g) {}
+    Route findFastestRoute(int sourceSector, int destinationRunway) const;
+    Route findFastestRoute(const string& sourceName, const string& runwayName) const;
+    Route findNearestRunway(int sourceSector, bool emergencyOnly) const;
+    void printRoute(const Route& r) const;
+    void printDijkstraTable(int sourceSector) const;
+};
+
+// Module 9 - Kruskal MST
+struct MSTEdge {
+    int a, b, w;
+};
+
+// Tracks connected groups.
+class UnionFind {
+private:
+    int* parent_;
+    int* rank_;
+    int sets_;
+    UnionFind(const UnionFind&) = delete;
+    UnionFind& operator=(const UnionFind&) = delete;
+
+public:
+    explicit UnionFind(int n);
+    ~UnionFind() {
+        delete[] parent_;
+        delete[] rank_;
+    }
+    int find(int x);
+    bool unite(int a, int b);  // false if already connected
+    int setCount() const { return sets_; }
+};
+
+class RadarMST {
+private:
+    const SpaceGraph& graph_;
+    MSTEdge* mstEdges_ = nullptr;
+    int mstCount_ = 0, totalCost_ = 0, components_ = 0;
+    bool computed_ = false;
+    static void mergeSort(MSTEdge* arr, MSTEdge* temp, int low, int high);
+    RadarMST(const RadarMST&) = delete;
+    RadarMST& operator=(const RadarMST&) = delete;
+
+public:
+    explicit RadarMST(const SpaceGraph& g) : graph_(g) {}
+    ~RadarMST() { delete[] mstEdges_; }
+    bool computeMST();  // true if the network is connected
+    void displayMST() const;
+    bool verifyConnectivity();  // Checks whether each MST edge is needed.
+    int getTotalCost() const { return totalCost_; }
+    int getEdgeCount() const { return mstCount_; }
+};
+
+// Module 11 - File persistence
+// File formats (| separates fields, # starts a comment):
+//   flights.txt   callsign|type|airline|origin|destination|pax|fuel|sector|runway|priority|arrivalTick
+//   crew.txt      employeeID|name|role|assignedCallsign
+//   airspace.txt  V|name|SECTOR/RUNWAY/EMERGENCY_RUNWAY/RESTRICTED     E|from|to|ticks
+//   scenario.txt  E|tick|TYPE|callsign|type|airline|pax|fuel|sector|runway|threat
+//                 M|tick|flightName|lastKnownSector|tickWindow|credThreshold
+//   rules.txt     KEY=VALUE, WIN=text, LOSE=text
+//   leaderboard.txt  #|CRO|Result|Cred|Ticks|Crash|Hijack|Breach|Date
+struct LeaderEntry {
+    int seq = 0;
+    string cro, result;
+    int cred = 0, ticks = 0, crashes = 0, hijacks = 0, breaches = 0;
+    string date;
+};
+
+class LeaderBoard {
+private:
+    string leaderboardFile_;
+    int loadEntries(LeaderEntry*& out) const;
+    static bool ranksBefore(const LeaderEntry& a, const LeaderEntry& b);
+    static int countDataLines(const string& filename);
+
+public:
     explicit LeaderBoard(const string& leaderboardFile = "leaderboard.txt") : leaderboardFile_(leaderboardFile) {}
     void setFile(const string& f) { leaderboardFile_ = f; }
 
@@ -126,3 +254,10 @@ private:
     void cmdCompareTrees() const;
     void clearFlightCore(Flight* f, int runwayIdx, const char* snapshotAction);  // nullptr skips undo snapshot
     void settleThreat(Flight* f, int gain);
+
+public:
+    GameEngine() : board_("data/leaderboard.txt") {}
+    ~GameEngine();
+    void setDataDirectory(const string& dir) { dataDir_ = dir; }
+    void run();
+};
