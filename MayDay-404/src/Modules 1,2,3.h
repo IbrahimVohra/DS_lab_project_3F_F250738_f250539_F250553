@@ -1,107 +1,148 @@
 #pragma once
 #include "Common.h"
 
-// MODULE 1 - Aircraft & Crew Registry
+// Module 1:
 
 // Hash table that finds a flight by callsign almost instantly.
-// Collisions are handled by linear probing
 class HashTable {
 private:
     struct Slot {
         string  key;
         Flight* flight = nullptr;
-        int     state = 0;                  // 0 = empty, 1 = used, 2 = deleted
+        int     state = 0;                  // 0 = empty, 1 = used, 2 = deleted 
     };
-    Slot* slots_;
-    int   size_;                            // always a prime number
-    int   count_ = 0;                       // slots in use
-    int   tombstones_ = 0;
-    long  collisions_ = 0;                  // inserts that did not land in their first slot
-    int   longestProbe_ = 0;
+    Slot* hashSlots;
+    int   tableSize;                            // always a prime number
+    int   elementCount = 0;
+    int   tombstoneCount = 0;
+    int  collisionCount = 0;                  // inserts that did not land in their first slot
+    int   longestProbeLength = 0;
 
     int  hashFunction(const string& key) const;
     static bool isPrime(int n);
     static int  nextPrime(int n);
-    HashTable(const HashTable&) = delete;   // owns raw memory
-    HashTable& operator= (const HashTable&) = delete;
+    HashTable(const HashTable&) = delete;   // owns memory, so no copying
+    HashTable& operator=(const HashTable&) = delete;
 public:
-    explicit HashTable(int size = 101);
+    HashTable(int size = 101);
     ~HashTable();
     bool    insert(const string& key, Flight* flight);   // false if the key already exists
-    Flight* find(const string& key) const;               
-    bool    remove(const string& key);
-    int     probesFor(const string& key) const;          // how many slots a lookup looks to
-    void    displayStats() const;
-    int     getCount() const { return count_; }
-    int     getSize() const { return size_; }
-    double  loadFactor() const { return (double)count_ / size_; }
+    Flight* find(const string& key) const;               // nullptr if not found
+    bool remove(const string& key);
+    int  probesFor(const string& key) const;          // how many slots a lookup looks at
+    void displayStats() const;
+    int getCount() const { return elementCount; }
+    int getSize() const { return tableSize; }
+    double loadFactor() const { return (double)elementCount / tableSize; }
 };
 
 // The registry: a singly linked list of flights plus a list of crew.
 class Registration {
 private:
-    Flight* head_ = nullptr;
-    Flight* tail_ = nullptr;
-    int     flightCount_ = 0;
-    int     crewCount_ = 0;
+    Flight* headPointer = nullptr;
+    Flight* tailPointer = nullptr;
+    CrewRecord* crewHead = nullptr;
+    CrewRecord* crewTail = nullptr;
 
-    CrewRecord* crewHead_ = nullptr;
-    CrewRecord* crewTail_ = nullptr;
-    HashTable table_;
-
+    int flightCount = 0;
+    int crewCount = 0;
+    HashTable hashTable;
     Registration(const Registration&) = delete;
     Registration& operator=(const Registration&) = delete;
 public:
-    Registration() : table_(101) {}
+    Registration() : hashTable(101) {}
     ~Registration();
 
-    bool    addFlight(Flight* f);                        // adds at the tail and in the hash table
-    bool    removeFlight(const string& callsign);        // removes from both and deletes the flight
-
-    Flight* findFlight(const string& callsign) const;    // fast lookup through the hash table
-    Flight* findFlightLinear(const string& callsign) const;   // slow lookup by walking the list
-
-    void    updateAllFlights();                          // one tick passes: every flight burns 1 fuel
-    void    displayAllFlights() const;
-
-    int     getFlightCount() const { return flightCount_; }
-    Flight* head() const { return head_; }               // lets other code walk the list
-    void    displayHashStats() const { table_.displayStats(); }
-    int     lookupProbes(const string& callsign) const { return table_.probesFor(callsign); }
+    bool addFlight(Flight* f);                        // adds at the tail and in the hash table
+    bool removeFlight(const string& callsign);
+    Flight* findFlight(const string& callsign) const;
+    Flight* findFlightLinear(const string& callsign) const;
+    void updateAllFlights();                          // one tick passes: every flight burns 1 fuel
+    void displayAllFlights() const;
+    int getFlightCount() const { return flightCount; }
+    Flight* head() const { return headPointer; }               // lets other code walk the list
+    void displayHashStats() const { hashTable.displayStats(); }
+    int  lookupProbes(const string& callsign) const { return hashTable.probesFor(callsign); }
 
     void addCrew(const string& id, const string& name, const string& role, const string& callsign);
     void displayAllCrew() const;
-    int  getCrewCount() const { return crewCount_; }
-
+    int getCrewCount() const { return crewCount; }
     bool getPilotFor(const string& callsign, string& nameOut) const;
-
     bool getCrewNameAt(int index, string& nameOut, bool pilotsOnly) const;
     int  countPilots() const;
-
     bool crewIdExists(const string& id) const;
 };
 
-// MODULE 2: Landing & Emergency Dispatch
 
-// First come, first served line for routine arrivals (linked list inside)
+// First come, first served line for routine arrivals 
 class FlightQueue {
 private:
     struct QNode { Flight* flight; QNode* next; };
-    QNode* front_ = nullptr;
-    QNode* rear_ = nullptr;
-    int    count_ = 0;
-
+    QNode* queueFront = nullptr;
+    QNode* queueRear = nullptr;
+    int elementCount = 0;
     FlightQueue(const FlightQueue&) = delete;
     FlightQueue& operator=(const FlightQueue&) = delete;
 public:
-	FlightQueue() {} // flight constructor
+    FlightQueue() {}
     ~FlightQueue();
+    void enqueue(Flight* f);
+    Flight* dequeue();
+    Flight* front() const { return queueFront ? queueFront->flight : nullptr; }
+    bool isEmpty() const { return elementCount == 0; }
+    int  size() const { return elementCount; }
+    bool removeFlight(Flight* f);        // takes a flight out from the middle of the line
+    void display() const;
+};
 
-    void    enqueue(Flight* f);
-    Flight* dequeue();                      
-    Flight* front() const { return front_ ? front_->flight : nullptr; }
-    bool    isEmpty() const { return count_ == 0; }
-    int     size() const { return count_; }
-    bool    removeFlight(Flight* f); 
-    void    display() const;
+// Min-heap for emergencies.
+class FlightMinHeap {
+private:
+    Flight** storageData;
+    int arrayCapacity = 16;
+    int elementCount = 0;
+    static bool moreUrgent(const Flight* a, const Flight* b);
+    void siftUp(int i);
+    void siftDown(int i);
+    void grow();
+    FlightMinHeap(const FlightMinHeap&) = delete;
+    FlightMinHeap& operator=(const FlightMinHeap&) = delete;
+public:
+    FlightMinHeap() { storageData = new Flight * [arrayCapacity]; }
+    ~FlightMinHeap() { delete[] storageData; }
+    void insert(Flight* f);
+    Flight* extractMin();
+    Flight* peekMin() const { return elementCount ? storageData[0] : nullptr; }
+    bool isEmpty() const { return elementCount == 0; }
+    int size() const { return elementCount; }
+    bool removeFlight(Flight* f);
+    void display() const;
+};
+
+// Ties the queue and the heap together
+class EmergencyLanding {
+private:
+    FlightQueue normalFlightQueue;
+    FlightMinHeap emergencyFlightHeap;
+public:
+    // the operations the manual asks for
+    void enqueueNormal(Flight* f) { normalFlightQueue.enqueue(f); }
+    bool isEmptyNormal() const { return normalFlightQueue.isEmpty(); }
+    void displayNormalQueue() const { normalFlightQueue.display(); }
+    void insertEmergency(Flight* f) { emergencyFlightHeap.insert(f); }
+    bool isEmptyHeap() const { return emergencyFlightHeap.isEmpty(); }
+    void displayHeap() const { emergencyFlightHeap.display(); }
+
+    Flight* dequeueNormal() { return normalFlightQueue.dequeue(); }
+    Flight* frontNormal() const { return normalFlightQueue.front(); }
+    Flight* extractMin() { return emergencyFlightHeap.extractMin(); }
+    Flight* peekMin() const { return emergencyFlightHeap.peekMin(); }
+
+    // extras 
+    Flight* nextLanding();                  // normal queue first, otherwise the heap
+    Flight* peekNextLanding() const;
+    void insertByPriority(Flight* f);    // priority 9 -> queue, everything else -> heap
+    void removeFlight(Flight* f);
+    int emergencyCount() const { return emergencyFlightHeap.size(); }
+    void displayPending() const;
 };
