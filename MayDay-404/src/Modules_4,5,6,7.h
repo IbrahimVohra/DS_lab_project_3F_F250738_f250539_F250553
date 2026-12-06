@@ -131,3 +131,47 @@ public:
     
     bool validateNetwork(bool verbose) const;
 };
+
+class IntQueue {
+private:
+    int* storageData;
+    int arrayCapacity, queueFront = 0, elementCount = 0;
+    IntQueue(const IntQueue&) = delete;
+    IntQueue& operator=(const IntQueue&) = delete;
+
+public:
+    IntQueue(int capacity = 16);
+    ~IntQueue() { delete[] storageData; }
+    void enqueue(int v);
+    int  dequeue();
+    bool isEmpty() const { return elementCount == 0; }
+};
+
+class IntStack {
+private:
+    struct Node { int value; Node* next; };
+    Node* stackTop = nullptr;
+    IntStack(const IntStack&) = delete;
+    IntStack& operator=(const IntStack&) = delete;
+public:
+    IntStack() {}
+    ~IntStack();
+    void push(int v);
+    int pop();
+    bool isEmpty() const { return stackTop == nullptr; }
+};
+
+class RadarSweep {
+private:
+    const SpaceGraph& airspaceGraph;
+    RadarSweep(const RadarSweep&) = delete;
+    RadarSweep& operator=(const RadarSweep&) = delete;
+public:
+    RadarSweep(const SpaceGraph& g) : airspaceGraph(g) {}
+    int bfsFrom(int source, bool print = true) const;
+    void dfsFrom(int source) const;
+    bool isReachable(int from, int to) const;
+    bool isReachableDFS(int from, int to) const;
+    int sectorsWithinHops(int source, int maxHops, bool print) const;
+    bool searchMissingFlight(int lastKnownSector) const;      // using BFS
+};

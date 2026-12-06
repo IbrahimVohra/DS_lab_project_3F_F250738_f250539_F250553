@@ -519,3 +519,219 @@ bool SpaceGraph::validateNetwork(bool verbose) const {
     allGood = allGood && varied;
     return allGood;
 }
+
+
+
+IntQueue::IntQueue(int capacity) {
+    arrayCapacity = (capacity < 4) ? 4 : capacity;
+    storageData = new int[arrayCapacity];
+}
+
+void IntQueue::enqueue(int v) {
+    if (elementCount == arrayCapacity) {                        
+        int* bigger = new int[arrayCapacity * 2];
+        for (int i = 0; i < elementCount; i++) bigger[i] = storageData[(queueFront + i) % arrayCapacity];
+        delete[] storageData;
+        
+        storageData = bigger;
+        queueFront = 0;
+        arrayCapacity *= 2;
+    }
+
+    storageData[(queueFront + elementCount) % arrayCapacity] = v;
+    elementCount++;
+}
+
+int IntQueue::dequeue() {
+    if (elementCount == 0) return -1;
+    int v = storageData[queueFront];
+    
+    queueFront = (queueFront + 1) % arrayCapacity;
+    elementCount--;
+    return v;
+}
+
+IntStack::~IntStack() { while (stackTop != nullptr) { Node* next = stackTop->next; delete stackTop; stackTop = next; } }
+void IntStack::push(int v) { stackTop = new Node{ v, stackTop }; }
+int IntStack::pop() {
+    if (stackTop == nullptr) return -1;
+    Node* node = stackTop;
+    
+    int v = node->value;
+    stackTop = node->next;
+    delete node;
+    return v;
+}
+
+int RadarSweep::bfsFrom(int source, bool print) const {
+    int n = airspaceGraph.getSectorCount();
+    if (source < 0 || source >= n) return 0;
+    bool visited[MAX_SECTORS];
+   
+    memset(visited, 0, sizeof(visited));
+    int level[MAX_SECTORS];
+    
+    IntQueue queue;
+    queue.enqueue(source);
+    
+    visited[source] = true;
+    level[source] = 0;
+    
+    int visitedCount = 0, currentLevel = -1;
+
+    while (!queue.isEmpty()) {
+        int u = queue.dequeue();
+        visitedCount++;
+        if (print) {
+            if (level[u] != currentLevel) {           // a new level starts on a new line
+                currentLevel = level[u];
+                cout << (visitedCount > 1 ? "\n" : "") << "  Level " << currentLevel << ": ";
+            } else cout << ", ";
+            cout << airspaceGraph.getSectorName(u);
+        }
+        for (const AdjNode* e = airspaceGraph.neighbors(u); e != nullptr; e = e->next)
+            if (e->enabled && !visited[e->to]) {      // 'visited' stops us going round in circles
+                visited[e->to] = true;
+                level[e->to] = level[u] + 1;
+                queue.enqueue(e->to);
+            }
+    }
+    if (print) cout << "\n  Visited " << visitedCount << " of " << n << " vertices.\n";
+    return visitedCount;
+}
+
+void RadarSweep::dfsFrom(int source) const {
+    int n = airspaceGraph.getSectorCount();
+    
+    if (source < 0 || source >= n) return;
+    bool visited[MAX_SECTORS];
+    
+    memset(visited, 0, sizeof(visited));
+    IntStack stack;
+    stack.push(source);
+    
+    int step = 0;
+    cout << "  DFS order: ";
+    while (!stack.isEmpty()) {
+        int u = stack.pop();
+        
+        if (visited[u]) continue;
+        visited[u] = true;
+        
+        cout << (step++ ? " -> " : "") << airspaceGraph.getSectorName(u);
+        
+        // push neighbours in reverse so the first neighbour is the next one explored
+        int unvisited[MAX_SECTORS], k = 0;
+        
+        for (const AdjNode* e = airspaceGraph.neighbors(u); e != nullptr; e = e->next)
+            if (e->enabled && !visited[e->to]) unvisited[k++] = e->to;
+        
+        for (int i = k - 1; i >= 0; i--) stack.push(unvisited[i]);
+    }
+    cout << "\n";
+}
+
+bool RadarSweep::isReachable(int from, int to) const {
+    int n = airspaceGraph.getSectorCount();
+    
+    if (from < 0 || from >= n || to < 0 || to >= n) return false;
+    bool visited[MAX_SECTORS];
+    
+    memset(visited, 0, sizeof(visited));
+    IntQueue queue;
+    queue.enqueue(from);
+    
+    visited[from] = true;
+    while (!queue.isEmpty()) {
+        int u = queue.dequeue();
+    
+        if (u == to) return true;
+        for (const AdjNode* e = airspaceGraph.neighbors(u); e != nullptr; e = e->next)
+            if (e->enabled && !visited[e->to]) { visited[e->to] = true; queue.enqueue(e->to); }
+    }
+    return false;
+}
+
+bool RadarSweep::isReachableDFS(int from, int to) const {
+    int n = airspaceGraph.getSectorCount();
+    
+    if (from < 0 || from >= n || to < 0 || to >= n) return false;
+    bool visited[MAX_SECTORS];
+    
+    memset(visited, 0, sizeof(visited));
+    IntStack stack;
+    stack.push(from);
+    
+    while (!stack.isEmpty()) {
+        int u = stack.pop();
+        if (visited[u]) continue;
+        visited[u] = true;
+    
+        if (u == to) return true;
+        for (const AdjNode* e = airspaceGraph.neighbors(u); e != nullptr; e = e->next)
+            if (e->enabled && !visited[e->to]) stack.push(e->to);
+    }
+    return false;
+}
+
+// Lists the sectors that are at most maxHops corridors away from 'source'
+int RadarSweep::sectorsWithinHops(int source, int maxHops, bool print) const {
+    int n = airspaceGraph.getSectorCount();
+    
+    if (source < 0 || source >= n) return 0;
+    int hops[MAX_SECTORS];
+    
+    for (int i = 0; i < n; i++) hops[i] = -1;
+    IntQueue queue;
+    queue.enqueue(source);
+    hops[source] = 0;
+    int found = 0;
+    
+    while (!queue.isEmpty()) {
+        int u = queue.dequeue();
+        if (hops[u] > 0 && hops[u] <= maxHops) {
+            found++;
+            if (print) cout << "    " << airspaceGraph.getSectorName(u) << " (" << hops[u] << " hop" << (hops[u] > 1 ? "s" : "") << ")\n";
+        }
+       
+        if (hops[u] == maxHops) continue;             // don't look any further out
+        
+        for (const AdjNode* e = airspaceGraph.neighbors(u); e != nullptr; e = e->next)
+            if (e->enabled && hops[e->to] == -1) { hops[e->to] = hops[u] + 1; queue.enqueue(e->to); }
+    }
+    return found;
+}
+//using BFS
+bool RadarSweep::searchMissingFlight(int lastKnown) const {
+    int n = airspaceGraph.getSectorCount();
+    
+    int tower = airspaceGraph.findSector("Control Tower");
+    if (tower < 0 || lastKnown < 0 || lastKnown >= n) return false;
+    
+    bool visited[MAX_SECTORS];
+    memset(visited, 0, sizeof(visited));
+    
+    int cameFrom[MAX_SECTORS];
+    for (int i = 0; i < n; i++) cameFrom[i] = -1;
+    IntQueue queue;
+    queue.enqueue(tower);
+    
+    visited[tower] = true;
+    bool found = false;
+    while (!queue.isEmpty() && !found) {
+        int u = queue.dequeue();
+        
+        if (u == lastKnown) { found = true; break; }
+        for (const AdjNode* e = airspaceGraph.neighbors(u); e != nullptr; e = e->next)
+            if (e->enabled && !visited[e->to]) { visited[e->to] = true; cameFrom[e->to] = u; queue.enqueue(e->to); }
+    }
+    if (!found) {
+        cout << "  BFS finished: no corridor path from Control Tower to " << airspaceGraph.getSectorName(lastKnown) << ".\n";
+        return false;
+    }
+    int path[MAX_SECTORS], length = 0;                // walk back from the target to the tower
+    for (int v = lastKnown; v != -1; v = cameFrom[v]) path[length++] = v;
+    cout << "  Search path: ";
+    for (int i = length - 1; i >= 0; i--) cout << airspaceGraph.getSectorName(path[i]) << (i ? " -> " : "\n");
+    return true;
+}
