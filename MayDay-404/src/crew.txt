@@ -1,0 +1,15 @@
+# crew.txt - employeeID|name|role|assignedCallsign   ('-' = not assigned yet, used as random pilot pool)
+E-1001|Capt. M.M. Alam|Pilot|BB-876
+E-1002|Capt. Rashid Minhas|Pilot|BB-437
+E-1003|Capt. Marium Mukhtiar|Pilot|BB-211
+E-1004|Capt. Rifat Haye|Pilot|BB-940
+E-1005|Capt. Ayesha Farooq|Pilot|-
+E-1006|Capt. Yuri Hiroshi|Pilot|NA-640
+E-1007|Capt. Charlie Baron|Pilot|NA-429
+E-1008|Capt. Sana Qureshi|Pilot|-
+E-1009|Capt. Bilal Ahmed|Pilot|-
+E-1010|Capt. Hira Siddiqui|Pilot|-
+E-2001|F/O Omar Farid|Co-Pilot|BB-876
+E-2002|F/O Zainab Raza|Co-Pilot|BB-437
+E-3001|Noor Fatima|Cabin Crew|BB-876
+E-3002|Hamza Tariq|Cabin Crew|BB-211

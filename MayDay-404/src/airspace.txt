@@ -1,0 +1,23 @@
+# airspace.txt - V|name|kind  and  E|from|to|ticks   (corridors are undirected)
+V|Control Tower|SECTOR
+V|Air Segment|SECTOR
+V|Syntax Sector|SECTOR
+V|Cache Fly|SECTOR
+V|Alpha Tree|SECTOR
+V|Holding Pattern Delta|SECTOR
+V|Restricted Zone|RESTRICTED
+V|Runway 12|EMERGENCY_RUNWAY
+V|Runway 04|RUNWAY
+V|Runway 17|RUNWAY
+V|Runway 09|EMERGENCY_RUNWAY
+E|Control Tower|Runway 12|2
+E|Control Tower|Air Segment|2
+E|Control Tower|Syntax Sector|2
+E|Control Tower|Holding Pattern Delta|1
+E|Air Segment|Runway 04|1
+E|Air Segment|Cache Fly|1
+E|Cache Fly|Runway 09|1
+E|Syntax Sector|Runway 17|1
+E|Syntax Sector|Alpha Tree|2
+E|Holding Pattern Delta|Alpha Tree|3
+E|Alpha Tree|Restricted Zone|2

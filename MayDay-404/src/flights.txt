@@ -1,0 +1,6 @@
+# flights.txt - initial active flights (Module 1 / 11)
+# callsign|type|airline|origin|destination|passengers|fuel(ticks)|sector|runway|priority|arrivalTick
+BB-876|Airbus A320neo|BlackBox|Karachi|BitLand|180|15|Air Segment|Runway 04|9|1
+BB-437|Viking (DHC-8)|BlackBox|Lahore|BitLand|60|12|Cache Fly|Runway 09|9|1
+BB-211|ATR 72|BlackBox|Multan|BitLand|70|10|Syntax Sector|Runway 17|9|1
+BB-940|MedEvac-1|BlackBox|Quetta|BitLand|5|9|Control Tower|Runway 12|9|1
