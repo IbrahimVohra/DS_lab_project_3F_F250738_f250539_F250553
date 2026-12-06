@@ -373,3 +373,93 @@ void EmergencyLanding::displayPending() const {
     normalFlightQueue.display();
 }
 
+CommandHistory::~CommandHistory() {
+    while (headPointer != nullptr) { CommandNode* next = headPointer->next; delete headPointer; headPointer = next; }
+    while (stackTop != nullptr) { Snapshot* next = stackTop->next; delete stackTop; stackTop = next; }
+}
+
+void CommandHistory::logCommand(int tick, const string& action, const string& callsign, const string& detail) {
+    CommandNode* node = new CommandNode{ nextIdentifier++, tick, action, callsign, detail, tailPointer, nullptr };
+    if (tailPointer != nullptr) tailPointer->next = node; else headPointer = node;    // add at the end of the list
+    tailPointer = node;
+    elementCount++;
+}
+
+// Saves how the flight looks right now.
+// The game calls this just before a command changes it.
+void CommandHistory::pushSnapshot(const Flight* f, const string& action) {
+    if (f == nullptr) return;
+    Snapshot* s = new Snapshot();
+    s->callsign = f->callsign;   s->actionName = action;
+    s->runway = f->assignedRunway;  s->sector = f->currentSector;
+    s->priority = f->priorityLevel; s->status = f->status;
+    s->resolved = f->resolved;      s->emergencyStartTick = f->emergencyStartTick;
+    s->routeLen = f->routeLen;      s->routeIdx = f->routeIdx;  s->hopTicksLeft = f->hopTicksLeft;
+    for (int i = 0; i < MAX_ROUTE_LEN; i++) s->route[i] = f->route[i];
+    s->next = stackTop;                                   // push onto the stack
+    stackTop = s;
+    undoStackSize++;
+}
+
+void CommandHistory::setTopDeltas(int credDelta, int resolvedDelta) {
+    if (stackTop == nullptr) return;
+    stackTop->credDelta = credDelta;
+    stackTop->resolvedDelta = resolvedDelta;
+}
+
+bool CommandHistory::peekSnapshot(Snapshot& out) const {
+    if (stackTop == nullptr) return false;
+    out = *stackTop;
+    out.next = nullptr;
+    return true;
+}
+
+bool CommandHistory::undo(Registration& reg, Snapshot& restored) {
+    if (stackTop == nullptr) return false;                // nothing to undo
+    Snapshot* s = stackTop;                               // pop the newest snapshot
+    stackTop = s->next;
+
+    undoStackSize--;
+    restored = *s;
+    restored.next = nullptr;
+    delete s;
+
+    Flight* f = reg.findFlight(restored.callsign);
+    if (f == nullptr) return false;                   // the flight has already landed
+    f->assignedRunway = restored.runway;
+    f->currentSector = restored.sector;
+
+    f->priorityLevel = restored.priority;
+    f->status = restored.status;
+
+    f->resolved = restored.resolved;
+    f->emergencyStartTick = restored.emergencyStartTick;
+
+    f->routeLen = restored.routeLen;
+    f->routeIdx = restored.routeIdx;
+
+    f->hopTicksLeft = restored.hopTicksLeft;
+    for (int i = 0; i < MAX_ROUTE_LEN; i++) f->route[i] = restored.route[i];
+    return true;
+}
+
+void CommandHistory::displayHistory(int count) const {
+    if (tailPointer == nullptr) {
+        cout << "(no commands yet)\n";
+        return;
+    }
+    int shown = 0;
+    for (CommandNode* n = tailPointer; n != nullptr && shown < count; n = n->prev, shown++)   // newest to oldest
+        cout << "  #" << n->id << " [tick " << n->tick << "] " << n->action
+        << (n->callsign.empty() ? "" : " ") << n->callsign << (n->detail.empty() ? "" : " - ") << n->detail << "\n";
+}
+
+void CommandHistory::displayLastCommand() const {
+    if (tailPointer == nullptr) {
+        cout << "(no commands yet)\n";
+        return;
+    }
+    cout << "Last command: #" << tailPointer->id << " [tick " << tailPointer->tick << "] " << tailPointer->action << " "
+        << tailPointer->callsign << (tailPointer->detail.empty() ? "" : " - ") << tailPointer->detail << "\n";
+}
+

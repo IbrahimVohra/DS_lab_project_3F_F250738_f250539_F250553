@@ -146,3 +146,47 @@ public:
     int emergencyCount() const { return emergencyFlightHeap.size(); }
     void displayPending() const;
 };
+
+struct Snapshot {
+    string callsign, actionName, runway, sector;
+    int    priority = PR_NORMAL, status = FS_HOLDING;
+    bool   resolved = false;
+    int    emergencyStartTick = 0;
+    int    route[MAX_ROUTE_LEN];
+    int    routeLen = 0, routeIdx = 0, hopTicksLeft = 0;
+    int    credDelta = 0;                   // credibility the command gave (so undo can take it back)
+    int    resolvedDelta = 0;
+    Snapshot* next = nullptr;
+    Snapshot() { for (int i = 0; i < MAX_ROUTE_LEN; i++) route[i] = -1; }
+};
+
+// One line of the command log 
+struct CommandNode {
+    int    id, tick;
+    string action, callsign, detail;
+    CommandNode* prev;
+    CommandNode* next;
+};
+
+class CommandHistory {
+private:
+    CommandNode* headPointer = nullptr;
+    CommandNode* tailPointer = nullptr;
+    int elementCount = 0, nextIdentifier = 1;
+    Snapshot* stackTop = nullptr;
+    int undoStackSize = 0;
+    CommandHistory(const CommandHistory&) = delete;
+    CommandHistory& operator=(const CommandHistory&) = delete;
+public:
+    CommandHistory() {}
+    ~CommandHistory();
+    void logCommand(int tick, const string& action, const string& callsign, const string& detail = "");
+    void pushSnapshot(const Flight* f, const string& action);   // call this BEFORE changing the flight
+    void setTopDeltas(int credDelta, int resolvedDelta);
+    bool peekSnapshot(Snapshot& out) const;
+    bool undo(Registration& reg, Snapshot& restored);           // false if nothing to undo
+    void displayHistory(int count) const;
+    void displayLastCommand() const;
+    int  getCommandCount() const { return elementCount; }
+    int  getUndoDepth() const { return undoStackSize; }
+};
