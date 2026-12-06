@@ -1,22 +1,23 @@
+// Student3.cpp
+// STUDENT 3 - Modules 8, 9, 10 and 11 (Dijkstra, MST, game engine, file loading)
 #include "Student3.h"
 
-// Module 8 - Fastest Intercept Route (Dijkstra)
+// ===========================================================================
+// MODULE 8 (Student 3) - Fastest Intercept Route (Dijkstra)
+// ===========================================================================
 
-// Min-heap for Dijkstra
+// ---- PathHeap: a small min-heap that always hands back the closest sector ----
 
 PathHeap::PathHeap(int capacity) {
-    capacity_ = (capacity < 4) ? 4 : capacity;
-    data_ = new Entry[capacity_];
+    arrayCapacity = (capacity < 4) ? 4 : capacity;
+    storageData = new Entry[arrayCapacity];
 }
 
 void PathHeap::siftUp(int i) {
     while (i > 0) {
         int parent = (i - 1) / 2;
-        if (data_[i].dist >= data_[parent].dist)
-            break;
-        Entry temp = data_[i];
-        data_[i] = data_[parent];
-        data_[parent] = temp;
+        if (storageData[i].dist >= storageData[parent].dist) break;
+        Entry temp = storageData[i]; storageData[i] = storageData[parent]; storageData[parent] = temp;
         i = parent;
     }
 }
@@ -24,77 +25,60 @@ void PathHeap::siftUp(int i) {
 void PathHeap::siftDown(int i) {
     while (true) {
         int left = 2 * i + 1, right = 2 * i + 2, smallest = i;
-        if (left < count_ && data_[left].dist < data_[smallest].dist)
-            smallest = left;
-        if (right < count_ && data_[right].dist < data_[smallest].dist)
-            smallest = right;
-        if (smallest == i)
-            break;
-        Entry temp = data_[i];
-        data_[i] = data_[smallest];
-        data_[smallest] = temp;
+        if (left < elementCount && storageData[left].dist < storageData[smallest].dist) smallest = left;
+        if (right < elementCount && storageData[right].dist < storageData[smallest].dist) smallest = right;
+        if (smallest == i) break;
+        Entry temp = storageData[i]; storageData[i] = storageData[smallest]; storageData[smallest] = temp;
         i = smallest;
     }
 }
 
 void PathHeap::push(int vertex, int dist) {
-    if (count_ == capacity_) { // Grow the heap when full.
-        Entry* bigger = new Entry[capacity_ * 2];
-        for (int i = 0; i < count_; i++)
-            bigger[i] = data_[i];
-        delete[] data_;
-        data_ = bigger;
-        capacity_ *= 2;
+    if (elementCount == arrayCapacity) {                        // full: move everything into a bigger array
+        Entry* bigger = new Entry[arrayCapacity * 2];
+        for (int i = 0; i < elementCount; i++) bigger[i] = storageData[i];
+        delete[] storageData;
+        storageData = bigger;
+        arrayCapacity *= 2;
     }
-    data_[count_].vertex = vertex;
-    data_[count_].dist = dist;
-    siftUp(count_);
-    count_++;
+    storageData[elementCount].vertex = vertex;
+    storageData[elementCount].dist = dist;
+    siftUp(elementCount);
+    elementCount++;
 }
 
 bool PathHeap::pop(int& vertex, int& dist) {
-    if (count_ == 0)
-        return false;
-    vertex = data_[0].vertex;
-    dist = data_[0].dist;
-    count_--;
-    if (count_ > 0) {
-        data_[0] = data_[count_];
-        siftDown(0);
-    }
+    if (elementCount == 0) return false;
+    vertex = storageData[0].vertex;
+    dist = storageData[0].dist;
+    elementCount--;
+    if (elementCount > 0) { storageData[0] = storageData[elementCount]; siftDown(0); }
     return true;
 }
 
-// Route finder
+// ---- RouteFinder ----------------------------------------------------------------
 
+// Fills dist[] (shortest time to every sector) and parent[] (which sector we came from)
 void RouteFinder::runDijkstra(int source, int* dist, int* parent) const {
-    int n = graph_.getSectorCount();
+    int n = airspaceGraph.getSectorCount();
     bool done[MAX_SECTORS];
-    for (int i = 0; i < n; i++) {
-        dist[i] = INF;
-        parent[i] = -1;
-        done[i] = false;
-    }
-    if (source < 0 || source >= n)
-        return;
+    for (int i = 0; i < n; i++) { dist[i] = INF; parent[i] = -1; done[i] = false; }
+    if (source < 0 || source >= n) return;
 
-    PathHeap heap(n * n + 4); // A sector may appear in the heap more than once.
+    PathHeap heap(n * n + 4);        // we may push a sector more than once; old entries are skipped later
     dist[source] = 0;
     heap.push(source, 0);
 
     int u, d;
     while (heap.pop(u, d)) {
-        if (done[u])
-            continue;
+        if (done[u]) continue;                        // an outdated heap entry
         done[u] = true;
-        if (graph_.isRunway(u) && u != source)
-            continue; // Runways are destinations, not intermediate sectors.
-        for (const AdjNode* e = graph_.neighbors(u); e != nullptr; e = e->next) {
+        if (airspaceGraph.isRunway(u) && u != source) continue;    // planes land on runways, they never fly through them
+        for (const AdjNode* e = airspaceGraph.neighbors(u); e != nullptr; e = e->next) {
             int v = e->to;
-            int w = graph_.getWeight(u, v);
-            if (w <= 0 || done[v])
-                continue;
-            if (dist[u] + w < dist[v]) {
+            int w = airspaceGraph.getWeight(u, v);           // matrix lookup; -1 means the corridor is shut
+            if (w <= 0 || done[v]) continue;
+            if (dist[u] + w < dist[v]) {              // found a quicker way to v
                 dist[v] = dist[u] + w;
                 parent[v] = u;
                 heap.push(v, dist[v]);
@@ -103,18 +87,14 @@ void RouteFinder::runDijkstra(int source, int* dist, int* parent) const {
     }
 }
 
-// Trace the parents and reverse the path.
+// Follows the parent[] links backwards from the target to the source, then flips the order
 Route RouteFinder::buildRoute(int source, int target, const int* dist, const int* parent) const {
     Route r;
-    if (target < 0 || target >= graph_.getSectorCount() || dist[target] >= INF)
-        return r;
+    if (target < 0 || target >= airspaceGraph.getSectorCount() || dist[target] >= INF) return r;
     int backwards[MAX_ROUTE_LEN], length = 0;
-    for (int v = target; v != -1 && length < MAX_ROUTE_LEN; v = parent[v])
-        backwards[length++] = v;
-    if (backwards[length - 1] != source)
-        return r;
-    for (int i = 0; i < length; i++)
-        r.path[i] = backwards[length - 1 - i];
+    for (int v = target; v != -1 && length < MAX_ROUTE_LEN; v = parent[v]) backwards[length++] = v;
+    if (backwards[length - 1] != source) return r;
+    for (int i = 0; i < length; i++) r.path[i] = backwards[length - 1 - i];
     r.length = length;
     r.totalCost = dist[target];
     r.found = true;
@@ -122,297 +102,252 @@ Route RouteFinder::buildRoute(int source, int target, const int* dist, const int
 }
 
 Route RouteFinder::findFastestRoute(int source, int destinationRunway) const {
-    int n = graph_.getSectorCount();
-    if (source < 0 || source >= n || destinationRunway < 0 || destinationRunway >= n)
-        return Route();
+    int n = airspaceGraph.getSectorCount();
+    if (source < 0 || source >= n || destinationRunway < 0 || destinationRunway >= n) return Route();
     int dist[MAX_SECTORS], parent[MAX_SECTORS];
     runDijkstra(source, dist, parent);
     return buildRoute(source, destinationRunway, dist, parent);
 }
 
 Route RouteFinder::findFastestRoute(const string& sourceName, const string& runwayName) const {
-    return findFastestRoute(graph_.findSector(sourceName), graph_.findSector(runwayName));
+    return findFastestRoute(airspaceGraph.findSector(sourceName), airspaceGraph.findSector(runwayName));
 }
 
+// Finds whichever runway (or emergency runway) is closest to the source sector
 Route RouteFinder::findNearestRunway(int source, bool emergencyOnly) const {
-    int n = graph_.getSectorCount();
-    if (source < 0 || source >= n)
-        return Route();
+    int n = airspaceGraph.getSectorCount();
+    if (source < 0 || source >= n) return Route();
     int dist[MAX_SECTORS], parent[MAX_SECTORS];
     runDijkstra(source, dist, parent);
     int best = -1;
     for (int v = 0; v < n; v++) {
-        bool candidate = emergencyOnly ? graph_.isEmergencyRunway(v) : graph_.isRunway(v);
-        if (candidate && dist[v] < INF && (best == -1 || dist[v] < dist[best]))
-            best = v;
+        bool candidate = emergencyOnly ? airspaceGraph.isEmergencyRunway(v) : airspaceGraph.isRunway(v);
+        if (candidate && dist[v] < INF && (best == -1 || dist[v] < dist[best])) best = v;
     }
     return (best == -1) ? Route() : buildRoute(source, best, dist, parent);
 }
 
 void RouteFinder::printRoute(const Route& r) const {
-    if (!r.found) {
-        cout << "  No route available (destination unreachable).\n";
-        return;
-    }
+    if (!r.found) { cout << "  No route available (destination unreachable).\n"; return; }
     cout << "  Route: ";
     for (int i = 0; i < r.length; i++)
-        cout << graph_.getSectorName(r.path[i]) << (i + 1 < r.length ? " -> " : "");
+        cout << airspaceGraph.getSectorName(r.path[i]) << (i + 1 < r.length ? " -> " : "");
     cout << "\n  Total travel time: " << r.totalCost << " tick(s) = " << r.totalCost * 30 << " simulated seconds\n";
 }
 
 void RouteFinder::printDijkstraTable(int source) const {
-    int n = graph_.getSectorCount();
-    if (source < 0 || source >= n)
-        return;
+    int n = airspaceGraph.getSectorCount();
+    if (source < 0 || source >= n) return;
     int dist[MAX_SECTORS], parent[MAX_SECTORS];
     runDijkstra(source, dist, parent);
-    cout << "  Dijkstra table from " << graph_.getSectorName(source) << ":\n    " << padRight("VERTEX", 24)
-         << padRight("DIST", 8) << "PARENT\n";
+    cout << "  Dijkstra table from " << airspaceGraph.getSectorName(source) << ":\n    "
+         << padRight("VERTEX", 24) << padRight("DIST", 8) << "PARENT\n";
     for (int v = 0; v < n; v++)
-        cout << "    " << padRight(graph_.getSectorName(v), 24)
-             << padRight(dist[v] >= INF ? "INF" : to_string(dist[v]), 8)
-             << (parent[v] == -1 ? string("-") : graph_.getSectorName(parent[v])) << "\n";
+        cout << "    " << padRight(airspaceGraph.getSectorName(v), 24) << padRight(dist[v] >= INF ? "INF" : to_string(dist[v]), 8)
+             << (parent[v] == -1 ? string("-") : airspaceGraph.getSectorName(parent[v])) << "\n";
 }
 
-// Module 9 - Minimum Radar Coverage (Kruskal)
+// ===========================================================================
+// MODULE 9 (Student 3) - Minimum Radar Coverage (Kruskal)
+// ===========================================================================
 
-UnionFind::UnionFind(int n) : parent_(new int[n]), rank_(new int[n]), sets_(n) {
-    for (int i = 0; i < n; i++) {
-        parent_[i] = i;
-        rank_[i] = 0;
-    }
+UnionFind::UnionFind(int n) : parentNodes(new int[n]), treeRanks(new int[n]), disjointSetCount(n) {
+    for (int i = 0; i < n; i++) { parentNodes[i] = i; treeRanks[i] = 0; }     // everyone starts in their own group
 }
 
 int UnionFind::find(int x) {
-    if (parent_[x] != x)
-        parent_[x] = find(parent_[x]); // Path compression.
-    return parent_[x];
+    if (parentNodes[x] != x) parentNodes[x] = find(parentNodes[x]);     // shortcut the path while we are at it
+    return parentNodes[x];
 }
 
 bool UnionFind::unite(int a, int b) {
     int rootA = find(a), rootB = find(b);
-    if (rootA == rootB)
-        return false; // Same group means adding this edge would create a cycle.
-    if (rank_[rootA] < rank_[rootB]) {
-        int t = rootA;
-        rootA = rootB;
-        rootB = t;
-    }
-    parent_[rootB] = rootA;
-    if (rank_[rootA] == rank_[rootB])
-        rank_[rootA]++;
-    sets_--;
+    if (rootA == rootB) return false;                       // already together: joining would make a loop
+    if (treeRanks[rootA] < treeRanks[rootB]) { int t = rootA; rootA = rootB; rootB = t; }
+    parentNodes[rootB] = rootA;                                 // hang the shorter tree under the taller one
+    if (treeRanks[rootA] == treeRanks[rootB]) treeRanks[rootA]++;
+    disjointSetCount--;
     return true;
 }
 
-// Merge sort by edge weight.
+// Merge sort on edge weight (we write our own instead of using a library sort)
 void RadarMST::mergeSort(MSTEdge* arr, MSTEdge* temp, int low, int high) {
-    if (high - low < 1)
-        return;
+    if (high - low < 1) return;
     int middle = (low + high) / 2;
     mergeSort(arr, temp, low, middle);
     mergeSort(arr, temp, middle + 1, high);
     int i = low, j = middle + 1, k = low;
-    while (i <= middle && j <= high)
-        temp[k++] = (arr[j].w < arr[i].w) ? arr[j++] : arr[i++];
-    while (i <= middle)
-        temp[k++] = arr[i++];
-    while (j <= high)
-        temp[k++] = arr[j++];
-    for (k = low; k <= high; k++)
-        arr[k] = temp[k];
+    while (i <= middle && j <= high) temp[k++] = (arr[j].w < arr[i].w) ? arr[j++] : arr[i++];
+    while (i <= middle) temp[k++] = arr[i++];
+    while (j <= high) temp[k++] = arr[j++];
+    for (k = low; k <= high; k++) arr[k] = temp[k];
 }
 
 bool RadarMST::computeMST() {
-    int n = graph_.getSectorCount();
-    delete[] mstEdges_;
-    mstEdges_ = nullptr;
-    mstCount_ = 0;
-    totalCost_ = 0;
-    computed_ = true;
-    if (n == 0) {
-        components_ = 0;
-        return false;
-    }
+    int n = airspaceGraph.getSectorCount();
+    delete[] selectedMstEdges;
+    selectedMstEdges = nullptr;
+    selectedMstEdgeCount = 0;
+    mstTotalCost = 0;
+    mstComputed = true;
+    if (n == 0) { componentCount = 0; return false; }
 
-    // Collect each open corridor once.
+    // 1. collect every open corridor once
     MSTEdge* all = new MSTEdge[n * n];
     int edgeCount = 0;
     for (int i = 0; i < n; i++)
         for (int j = i + 1; j < n; j++) {
-            int w = graph_.getWeight(i, j);
-            if (w > 0) {
-                all[edgeCount].a = i;
-                all[edgeCount].b = j;
-                all[edgeCount].w = w;
-                edgeCount++;
-            }
+            int w = airspaceGraph.getWeight(i, j);
+            if (w > 0) { all[edgeCount].a = i; all[edgeCount].b = j; all[edgeCount].w = w; edgeCount++; }
         }
 
-    // Sort by weight.
+    // 2. sort them, cheapest first
     MSTEdge* temp = new MSTEdge[edgeCount > 0 ? edgeCount : 1];
     mergeSort(all, temp, 0, edgeCount - 1);
 
-    // Skip edges that would create a cycle.
+    // 3. take each corridor unless it would close a loop
     UnionFind groups(n);
-    mstEdges_ = new MSTEdge[n];
+    selectedMstEdges = new MSTEdge[n];
     for (int e = 0; e < edgeCount; e++)
         if (groups.unite(all[e].a, all[e].b)) {
-            mstEdges_[mstCount_++] = all[e];
-            totalCost_ += all[e].w;
+            selectedMstEdges[selectedMstEdgeCount++] = all[e];
+            mstTotalCost += all[e].w;
         }
-    components_ = groups.setCount();
+    componentCount = groups.setCount();
     delete[] all;
     delete[] temp;
-    return components_ == 1;
+    return componentCount == 1;
 }
 
 void RadarMST::displayMST() const {
-    if (!computed_) {
-        cout << "  MST has not been computed yet.\n";
-        return;
-    }
+    if (!mstComputed) { cout << "  MST has not been computed yet.\n"; return; }
     cout << "  Kruskal MST - corridors that must carry radar relays:\n";
-    for (int i = 0; i < mstCount_; i++)
-        cout << "    " << padLeft(to_string(i + 1), 2) << ". " << padRight(graph_.getSectorName(mstEdges_[i].a), 22)
-             << " <-> " << padRight(graph_.getSectorName(mstEdges_[i].b), 22) << mstEdges_[i].w << " tick(s)\n";
-    cout << "  Total coverage cost: " << totalCost_ << " ticks across " << mstCount_ << " corridors.\n";
-    if (components_ > 1)
-        cout << "  WARNING: network is split into " << components_
-             << " parts - this is a spanning FOREST, not a tree.\n";
+    for (int i = 0; i < selectedMstEdgeCount; i++)
+        cout << "    " << padLeft(to_string(i + 1), 2) << ". " << padRight(airspaceGraph.getSectorName(selectedMstEdges[i].a), 22)
+             << " <-> " << padRight(airspaceGraph.getSectorName(selectedMstEdges[i].b), 22) << selectedMstEdges[i].w << " tick(s)\n";
+    cout << "  Total coverage cost: " << mstTotalCost << " ticks across " << selectedMstEdgeCount << " corridors.\n";
+    if (componentCount > 1)
+        cout << "  WARNING: network is split into " << componentCount << " parts - this is a spanning FOREST, not a tree.\n";
 }
 
-// Check if removing any selected edge disconnects the tree.
+// Proof of minimality: take each chosen corridor out in turn and check the network falls apart
 bool RadarMST::verifyConnectivity() {
-    if (!computed_)
-        computeMST();
-    int n = graph_.getSectorCount();
-    if (components_ != 1) {
-        cout << "  Network already disconnected - nothing to verify.\n";
-        return false;
-    }
+    if (!mstComputed) computeMST();
+    int n = airspaceGraph.getSectorCount();
+    if (componentCount != 1) { cout << "  Network already disconnected - nothing to verify.\n"; return false; }
     bool everyEdgeNeeded = true;
-    for (int skip = 0; skip < mstCount_; skip++) {
+    for (int skip = 0; skip < selectedMstEdgeCount; skip++) {
         UnionFind groups(n);
-        for (int e = 0; e < mstCount_; e++)
-            if (e != skip)
-                groups.unite(mstEdges_[e].a, mstEdges_[e].b);
+        for (int e = 0; e < selectedMstEdgeCount; e++)
+            if (e != skip) groups.unite(selectedMstEdges[e].a, selectedMstEdges[e].b);
         bool splits = groups.setCount() > 1;
-        cout << "    remove " << graph_.getSectorName(mstEdges_[skip].a) << " <-> "
-             << graph_.getSectorName(mstEdges_[skip].b) << " : "
-             << (splits ? "network DISCONNECTED (edge is required)" : "still connected (UNEXPECTED)") << "\n";
-        if (!splits)
-            everyEdgeNeeded = false;
+        cout << "    remove " << airspaceGraph.getSectorName(selectedMstEdges[skip].a) << " <-> " << airspaceGraph.getSectorName(selectedMstEdges[skip].b)
+             << " : " << (splits ? "network DISCONNECTED (edge is required)" : "still connected (UNEXPECTED)") << "\n";
+        if (!splits) everyEdgeNeeded = false;
     }
-    cout << (everyEdgeNeeded ? "  VERIFIED: every MST edge is essential, so the tree is minimal.\n"
-                             : "  VERIFICATION FAILED.\n");
+    cout << (everyEdgeNeeded ? "  VERIFIED: every MST edge is essential, so the tree is minimal.\n" : "  VERIFICATION FAILED.\n");
     return everyEdgeNeeded;
 }
 
-// Module 10 - Game Loop and UI
+// ===========================================================================
+// MODULE 10 (Student 3) - Game Loop & UI : start-up, simulation and screens
+//
+// What happens at the end of every turn (advanceTick):
+//   1. every flight burns 1 fuel; cleared flights move along their route and may land
+//   2. a flight with no fuel left crashes
+//   3. emergency timers are checked (war, hijack, cyber, fuel, medical, weather, mechanical)
+//      and routine flights that waited too long become fuel emergencies
+//   4. missing-flight windows are checked
+//   5. if that was the last tick the player wins, otherwise the next tick starts
+//      and the flights scheduled for it appear
+// ===========================================================================
 
-// Threat groups from Table 5.
-static const char* HIJACKERS[3][2] = {
-    {"Dart Jet", "Political"}, {"Overflow Jet", "Criminal"}, {"Dangling Jet", "Unknown"}};
-static const char* CYBERS[3][2] = {{"Phantom Root", "Radar Tampering"},
-                                   {"Leak Air", "Communication Jamming"},
-                                   {"Crack Heap", "Control Tower Intrusion"}};
+// Threat groups from Table 5 (name, motive). Their time windows come from rules.txt.
+static const char* HIJACKERS[3][2] = { {"Dart Jet", "Political"}, {"Overflow Jet", "Criminal"}, {"Dangling Jet", "Unknown"} };
+static const char* CYBERS[3][2]    = { {"Phantom Root", "Radar Tampering"}, {"Leak Air", "Communication Jamming"},
+                                       {"Crack Heap", "Control Tower Intrusion"} };
 
 GameEngine::~GameEngine() {
     destroySubsystems();
-    delete[] aboutLines_;
-    delete[] menuLines_;
-    delete[] scenario_;
+    delete[] aboutTextLines;
+    delete[] menuTextLines;
+    delete[] scheduledEvents;
 }
 
 string GameEngine::pathFor(const string& file) const {
-    string p = dataDir_;
-    if (!p.empty() && p[p.size() - 1] != '/' && p[p.size() - 1] != '\\')
-        p += '/';
+    string p = dataDirectory;
+    if (!p.empty() && p[p.size() - 1] != '/' && p[p.size() - 1] != '\\') p += '/';
     return p + file;
 }
 
-void GameEngine::loadStaticFiles() {
-    board_.setFile(pathFor("leaderboard.txt"));
-    rules_ = Rules();
-    board_.loadRules(pathFor("rules.txt"), rules_);
+// ---- reading the data files --------------------------------------------------
 
-    delete[] aboutLines_;
-    aboutLines_ = nullptr;
-    aboutCount_ = board_.loadTextLines(pathFor("about.txt"), aboutLines_);
-    delete[] menuLines_;
-    menuLines_ = nullptr;
-    menuCount_ = board_.loadTextLines(pathFor("gamemenu.txt"), menuLines_);
-    delete[] scenario_;
-    scenario_ = nullptr;
-    scenarioCount_ = board_.loadScenario(pathFor("scenario.txt"), scenario_);
-    if (scenarioCount_ < 0)
-        scenarioCount_ = 0;
+void GameEngine::loadStaticFiles() {
+    leaderboardManager.setFile(pathFor("leaderboard.txt"));
+    gameRules = Rules();                                       // start with the defaults...
+    leaderboardManager.loadRules(pathFor("rules.txt"), gameRules);         // ...and let rules.txt override them if it is fine
+
+    delete[] aboutTextLines;
+    aboutTextLines = nullptr;
+    aboutLineCount = leaderboardManager.loadTextLines(pathFor("about.txt"), aboutTextLines);
+    delete[] menuTextLines;
+    menuTextLines = nullptr;
+    menuLineCount = leaderboardManager.loadTextLines(pathFor("gamemenu.txt"), menuTextLines);
+    delete[] scheduledEvents;
+    scheduledEvents = nullptr;
+    scheduledEventCount = leaderboardManager.loadScenario(pathFor("scenario.txt"), scheduledEvents);
+    if (scheduledEventCount < 0) scheduledEventCount = 0;
 }
 
-// Fallback if airspace.txt cannot be loaded.
+// A copy of Tables 3 and 4, used only if airspace.txt is missing or broken
 void GameEngine::buildDefaultAirspace(SpaceGraph& g) {
-    g.addSector("Control Tower", SK_SECTOR);
-    g.addSector("Air Segment", SK_SECTOR);
-    g.addSector("Syntax Sector", SK_SECTOR);
-    g.addSector("Cache Fly", SK_SECTOR);
-    g.addSector("Alpha Tree", SK_SECTOR);
-    g.addSector("Holding Pattern Delta", SK_SECTOR);
+    g.addSector("Control Tower", SK_SECTOR);      g.addSector("Air Segment", SK_SECTOR);
+    g.addSector("Syntax Sector", SK_SECTOR);      g.addSector("Cache Fly", SK_SECTOR);
+    g.addSector("Alpha Tree", SK_SECTOR);         g.addSector("Holding Pattern Delta", SK_SECTOR);
     g.addSector("Restricted Zone", SK_RESTRICTED);
-    g.addSector("Runway 12", SK_EMERGENCY_RUNWAY);
-    g.addSector("Runway 04", SK_RUNWAY);
-    g.addSector("Runway 17", SK_RUNWAY);
-    g.addSector("Runway 09", SK_EMERGENCY_RUNWAY);
-    g.addCorridor("Control Tower", "Runway 12", 2);
-    g.addCorridor("Control Tower", "Air Segment", 2);
-    g.addCorridor("Control Tower", "Syntax Sector", 2);
-    g.addCorridor("Control Tower", "Holding Pattern Delta", 1);
-    g.addCorridor("Air Segment", "Runway 04", 1);
-    g.addCorridor("Air Segment", "Cache Fly", 1);
-    g.addCorridor("Cache Fly", "Runway 09", 1);
-    g.addCorridor("Syntax Sector", "Runway 17", 1);
-    g.addCorridor("Syntax Sector", "Alpha Tree", 2);
-    g.addCorridor("Holding Pattern Delta", "Alpha Tree", 3);
+    g.addSector("Runway 12", SK_EMERGENCY_RUNWAY); g.addSector("Runway 04", SK_RUNWAY);
+    g.addSector("Runway 17", SK_RUNWAY);           g.addSector("Runway 09", SK_EMERGENCY_RUNWAY);
+    g.addCorridor("Control Tower", "Runway 12", 2);     g.addCorridor("Control Tower", "Air Segment", 2);
+    g.addCorridor("Control Tower", "Syntax Sector", 2); g.addCorridor("Control Tower", "Holding Pattern Delta", 1);
+    g.addCorridor("Air Segment", "Runway 04", 1);       g.addCorridor("Air Segment", "Cache Fly", 1);
+    g.addCorridor("Cache Fly", "Runway 09", 1);         g.addCorridor("Syntax Sector", "Runway 17", 1);
+    g.addCorridor("Syntax Sector", "Alpha Tree", 2);    g.addCorridor("Holding Pattern Delta", "Alpha Tree", 3);
     g.addCorridor("Alpha Tree", "Restricted Zone", 2);
 }
 
+// ---- main menu ----------------------------------------------------------------
+
 void GameEngine::showRules() {
     cout << "\n==================== RULES ====================\n"
-         << " Max ticks           : " << rules_.maxTicks << " (each tick = 30 simulated seconds)\n"
-         << " Starting credibility: " << rules_.startCred << "  (cap " << rules_.maxCred << ")\n"
-         << " Actions per turn    : " << rules_.actionsPerTurn << "\n"
-         << " Wrong command       : -" << rules_.penWrong << " credibility\n"
+         << " Max ticks           : " << gameRules.maxTicks << " (each tick = 30 simulated seconds)\n"
+         << " Starting credibility: " << gameRules.startCred << "  (cap " << gameRules.maxCred << ")\n"
+         << " Actions per turn    : " << gameRules.actionsPerTurn << "\n"
+         << " Wrong command       : -" << gameRules.penWrong << " credibility\n"
          << " WIN:\n";
-    for (int i = 0; i < rules_.winCount; i++)
-        cout << "   - " << rules_.winText[i] << "\n";
+    for (int i = 0; i < gameRules.winCount; i++) cout << "   - " << gameRules.winText[i] << "\n";
     cout << " LOSE:\n";
-    for (int i = 0; i < rules_.loseCount; i++)
-        cout << "   - " << rules_.loseText[i] << "\n";
-    cout << " Emergency windows (ticks): War " << rules_.warWindow << ", Hijack " << rules_.hijackWindow << ", Cyber "
-         << rules_.cyberCorridorTicks << "/" << rules_.cyberTowerTicks << ", Fuel " << rules_.fuelWindow << ", Medical "
-         << rules_.medicalWindow << ", Weather " << rules_.weatherWindow << ", Mechanical " << rules_.mechanicalWindow
-         << ", Normal->Fuel " << rules_.normalWindow << "\n"
-         << " Rewards  : landing +" << rules_.gainLanding << ", hijack +" << rules_.gainHijack << ", cyber +"
-         << rules_.gainCyber << ", war +" << rules_.gainWar << ", missing located +" << rules_.gainMissing << "\n"
-         << " Penalties: crash -" << rules_.penCrash << ", emergency on runway 04/17 -" << rules_.penWrongRunway
-         << ", failed hijack -" << rules_.penFailHijack << ", failed cyber -" << rules_.penFailCyber << "\n"
+    for (int i = 0; i < gameRules.loseCount; i++) cout << "   - " << gameRules.loseText[i] << "\n";
+    cout << " Emergency windows (ticks): War " << gameRules.warWindow << ", Hijack " << gameRules.hijackWindow
+         << ", Cyber " << gameRules.cyberCorridorTicks << "/" << gameRules.cyberTowerTicks << ", Fuel " << gameRules.fuelWindow
+         << ", Medical " << gameRules.medicalWindow << ", Weather " << gameRules.weatherWindow
+         << ", Mechanical " << gameRules.mechanicalWindow << ", Normal->Fuel " << gameRules.normalWindow << "\n"
+         << " Rewards  : landing +" << gameRules.gainLanding << ", hijack +" << gameRules.gainHijack << ", cyber +" << gameRules.gainCyber
+         << ", war +" << gameRules.gainWar << ", missing located +" << gameRules.gainMissing << "\n"
+         << " Penalties: crash -" << gameRules.penCrash << ", emergency on runway 04/17 -" << gameRules.penWrongRunway
+         << ", failed hijack -" << gameRules.penFailHijack << ", failed cyber -" << gameRules.penFailCyber << "\n"
          << "================================================\n";
 }
 
 void GameEngine::showAbout() {
     cout << "\n==================== ABOUT ====================\n";
-    if (aboutCount_ > 0)
-        for (int i = 0; i < aboutCount_; i++)
-            cout << aboutLines_[i] << "\n";
-    else
-        cout
-            << " MayDay-404 - Real-Time Console Aviation Simulator\n CL2001 Data Structures semester project (about.txt not found).\n";
+    if (aboutLineCount > 0) for (int i = 0; i < aboutLineCount; i++) cout << aboutTextLines[i] << "\n";
+    else cout << " MayDay-404 - Real-Time Console Aviation Simulator\n CL2001 Data Structures semester project (about.txt not found).\n";
     cout << "================================================\n";
 }
 
 void GameEngine::run() {
     loadStaticFiles();
-    while (!quit_ && !inputClosed()) {
+    while (!quitRequested && !inputClosed()) {
         cout << "\n============================================================\n"
              << "                  MAYDAY-404  MAIN MENU\n"
              << "============================================================\n"
@@ -420,18 +355,11 @@ void GameEngine::run() {
              << "============================================================\n";
         int choice;
         int status = readInputInt("Choice: ", choice);
-        if (status == -1)
-            break;
-        if (status == 0) {
-            cout << "  Invalid input. Please enter a number from 1 to 5.\n";
-            continue;
-        }
+        if (status == -1) break;
+        if (status == 0) { cout << "  Invalid input. Please enter a number from 1 to 5.\n"; continue; }
         switch (choice) {
             case 1: startNewGame(); break;
-            case 2:
-                board_.setFile(pathFor("leaderboard.txt"));
-                board_.displayLeaderboard();
-                break;
+            case 2: leaderboardManager.setFile(pathFor("leaderboard.txt")); leaderboardManager.displayLeaderboard(); break;
             case 3: showAbout(); break;
             case 4: showRules(); break;
             case 5: cout << "Goodbye, CRO. Safe skies!\n"; return;
@@ -440,378 +368,320 @@ void GameEngine::run() {
     }
 }
 
+// ---- starting and ending a game ----------------------------------------------------
+
+// The CRO name must not be empty and must not contain spaces ('_' or '.' instead)
 bool GameEngine::askCroName() {
     for (int attempt = 0; attempt < 5; attempt++) {
         string name;
-        if (!readInputLine("Enter CRO name (use _ or . instead of spaces): ", name))
-            return false;
-        if (name.empty()) {
-            cout << "  Name cannot be empty.\n";
-            continue;
-        }
-        if (name.find(' ') != string::npos) {
-            cout << "  Spaces are not allowed - use underscore (_) or dot (.) instead.\n";
-            continue;
-        }
-        if (name.find('|') != string::npos) {
-            cout << "  The '|' character is not allowed.\n";
-            continue;
-        }
-        if (name.size() > 20) {
-            cout << "  Name too long (max 20 characters).\n";
-            continue;
-        }
-        croName_ = name;
+        if (!readInputLine("Enter CRO name (use _ or . instead of spaces): ", name)) return false;
+        if (name.empty())                    { cout << "  Name cannot be empty.\n"; continue; }
+        if (name.find(' ') != string::npos)  { cout << "  Spaces are not allowed - use underscore (_) or dot (.) instead.\n"; continue; }
+        if (name.find('|') != string::npos)  { cout << "  The '|' character is not allowed.\n"; continue; }
+        if (name.size() > 20)                { cout << "  Name too long (max 20 characters).\n"; continue; }
+        commanderName = name;
         return true;
     }
     cout << "  Too many invalid names. Returning to main menu.\n";
     return false;
 }
 
+// Creates every module object for a fresh game
 void GameEngine::buildSubsystems() {
     destroySubsystems();
-    reg_ = new Registration();
-    dispatch_ = new EmergencyLanding();
-    history_ = new CommandHistory();
-    bst_ = new BSTflight();
-    avl_ = new AVLflight();
-    graph_ = new SpaceGraph();
-    if (!board_.loadAirspace(pathFor("airspace.txt"), *graph_)) {
+    crewRegistration = new Registration();
+    emergencyLanding = new EmergencyLanding();
+    commandHistory = new CommandHistory();
+    flightBst = new BSTflight();
+    flightAvl = new AVLflight();
+    airspaceGraph = new SpaceGraph();
+    if (!leaderboardManager.loadAirspace(pathFor("airspace.txt"), *airspaceGraph)) {
         cout << "  Using the built-in default airspace.\n";
-        delete graph_;
-        graph_ = new SpaceGraph();
-        buildDefaultAirspace(*graph_);
+        delete airspaceGraph;
+        airspaceGraph = new SpaceGraph();
+        buildDefaultAirspace(*airspaceGraph);
     }
-    if (!graph_->validateNetwork(false))
-        cout << "  [warning] airspace network breaks a rule of section 4.3.1 (see option 16).\n";
-    radar_ = new RadarSweep(*graph_);
-    router_ = new RouteFinder(*graph_);
-    mst_ = new RadarMST(*graph_);
-    board_.loadCrew(pathFor("crew.txt"), *reg_);
+    if (!airspaceGraph->validateNetwork(false)) cout << "  [warning] airspace network breaks a rule of section 4.3.1 (see option 16).\n";
+    radarSweep = new RadarSweep(*airspaceGraph);
+    routeFinder = new RouteFinder(*airspaceGraph);
+    radarMst = new RadarMST(*airspaceGraph);
+    leaderboardManager.loadCrew(pathFor("crew.txt"), *crewRegistration);
 }
 
 void GameEngine::destroySubsystems() {
-    while (missingHead_ != nullptr) {
-        MissingFlight* next = missingHead_->next;
-        delete missingHead_;
-        missingHead_ = next;
-    }
-    delete mst_;
-    mst_ = nullptr;
-    delete router_;
-    router_ = nullptr;
-    delete radar_;
-    radar_ = nullptr;
-    delete graph_;
-    graph_ = nullptr;
-    delete avl_;
-    avl_ = nullptr; // Delete the trees before the registry.
-    delete bst_;
-    bst_ = nullptr;
-    delete dispatch_;
-    dispatch_ = nullptr;
-    delete history_;
-    history_ = nullptr;
-    delete reg_;
-    reg_ = nullptr;
+    while (missingFlightHead != nullptr) { MissingFlight* next = missingFlightHead->next; delete missingFlightHead; missingFlightHead = next; }
+    delete radarMst;      radarMst = nullptr;
+    delete routeFinder;   routeFinder = nullptr;
+    delete radarSweep;    radarSweep = nullptr;
+    delete airspaceGraph;    airspaceGraph = nullptr;
+    delete flightAvl;      flightAvl = nullptr;          // the trees only point at flights, so they go first
+    delete flightBst;      flightBst = nullptr;
+    delete emergencyLanding; emergencyLanding = nullptr;
+    delete commandHistory;  commandHistory = nullptr;
+    delete crewRegistration;      crewRegistration = nullptr;          // the registry owns the flights and frees them
 }
 
 void GameEngine::startNewGame() {
-    loadStaticFiles();
-    if (!askCroName())
-        return;
+    loadStaticFiles();                         // a new game re-reads rules, about and the scenario
+    if (!askCroName()) return;
     buildSubsystems();
-    for (int i = 0; i < scenarioCount_; i++)
-        scenario_[i].done = false;
-    tick_ = 1;
-    actionsLeft_ = 0;
-    credibility_ = rules_.startCred;
-    gameOver_ = won_ = quit_ = endTurnRequested_ = towerDegraded_ = towerBreachCounted_ = false;
-    failureCause_ = "";
-    flightsLanded_ = emergenciesResolved_ = crashes_ = hijacks_ = breaches_ = 0;
+    for (int i = 0; i < scheduledEventCount; i++) scheduledEvents[i].done = false;
+    currentTick = 1;
+    remainingActions = 0;
+    credibilityScore = gameRules.startCred;
+    gameOver = gameWon = quitRequested = turnEndRequested = towerDegraded = towerBreachCounted = false;
+    gameFailureCause = "";
+    landedFlightCount = resolvedEmergencyCount = crashCount = hijackCount = breachCount = 0;
     loadInitialFlights();
-    cout << "\nLoading scenario... " << reg_->getFlightCount() << " flights active. " << rules_.maxTicks
-         << " ticks to survive.\n";
+    cout << "\nLoading scenario... " << crewRegistration->getFlightCount() << " flights active. "
+         << gameRules.maxTicks << " ticks to survive.\n";
     playGame();
     finishGame();
     destroySubsystems();
-    quit_ = false;
+    quitRequested = false;                             // leaving a game only takes us back to the main menu
 }
 
 void GameEngine::loadInitialFlights() {
     Flight** list = nullptr;
-    int n = board_.loadFlights(pathFor("flights.txt"), list);
+    int n = leaderboardManager.loadFlights(pathFor("flights.txt"), list);
     for (int i = 0; i < n; i++) {
         Flight* f = list[i];
-        int sector = graph_->findSector(f->currentSector);
-        if (sector < 0 || graph_->getSectorKind(sector) != SK_SECTOR)
-            f->currentSector = "Control Tower";
-        int runway = graph_->findSector(f->assignedRunway);
-        if (runway < 0 || !graph_->isRunway(runway))
-            f->assignedRunway = "";
-        f->arrivalTick = tick_;
-        f->emergencyStartTick = tick_;
+        int sector = airspaceGraph->findSector(f->currentSector);
+        if (sector < 0 || airspaceGraph->getSectorKind(sector) != SK_SECTOR) f->currentSector = "Control Tower";
+        int runway = airspaceGraph->findSector(f->assignedRunway);
+        if (runway < 0 || !airspaceGraph->isRunway(runway)) f->assignedRunway = "";
+        f->arrivalTick = currentTick;
+        f->emergencyStartTick = currentTick;
         string pilot;
-        if (reg_->getPilotFor(f->callsign, pilot))
-            f->pilotName = pilot;
-        else
-            assignPilot(f);
-        if (!registerFlight(f))
-            cout << "  [warning] duplicate callsign skipped while loading flights.\n";
+        if (crewRegistration->getPilotFor(f->callsign, pilot)) f->pilotName = pilot; else assignPilot(f);
+        if (!registerFlight(f)) cout << "  [warning] duplicate callsign skipped while loading flights.\n";
     }
-    delete[] list; // The registry owns the flights now.
+    delete[] list;                             // only the pointer array: the flights now belong to the registry
 }
 
 void GameEngine::finishGame() {
-    bool win = won_ && !quit_;
-    if (quit_ && failureCause_.empty())
-        failureCause_ = "Exited to main menu";
-    if (win)
-        tick_ = rules_.maxTicks;
+    bool win = gameWon && !quitRequested;
+    if (quitRequested && gameFailureCause.empty()) gameFailureCause = "Exited to main menu";
+    if (win) currentTick = gameRules.maxTicks;
     cout << "\n============================================================\n"
          << "|                      MISSION REPORT                      |\n"
          << "============================================================\n"
-         << "  CRO              : " << croName_ << "\n"
+         << "  CRO              : " << commanderName << "\n"
          << "  Result           : " << (win ? "WIN - all ticks survived" : "LOSE") << "\n";
-    if (!win)
-        cout << "  Failure cause    : " << failureCause_ << "\n";
-    cout << "  Final credibility: " << credibility_ << "\n"
-         << "  Ticks played     : " << tick_ << " / " << rules_.maxTicks << "\n"
-         << "  Flights landed   : " << flightsLanded_ << "\n"
-         << "  Emergencies solved: " << emergenciesResolved_ << "\n"
-         << "  Crashes/Hijacks/Breaches: " << crashes_ << " / " << hijacks_ << " / " << breaches_ << "\n"
+    if (!win) cout << "  Failure cause    : " << gameFailureCause << "\n";
+    cout << "  Final credibility: " << credibilityScore << "\n"
+         << "  Ticks played     : " << currentTick << " / " << gameRules.maxTicks << "\n"
+         << "  Flights landed   : " << landedFlightCount << "\n"
+         << "  Emergencies solved: " << resolvedEmergencyCount << "\n"
+         << "  Crashes/Hijacks/Breaches: " << crashCount << " / " << hijackCount << " / " << breachCount << "\n"
          << "============================================================\n";
-    if (board_.saveResult(croName_, win ? "WIN" : "LOSE", credibility_, tick_, crashes_, hijacks_, breaches_))
+    if (leaderboardManager.saveResult(commanderName, win ? "WIN" : "LOSE", credibilityScore, currentTick, crashCount, hijackCount, breachCount))
         cout << "  Result appended to leaderboard.\n";
     cout << "  Returning to main menu...\n";
 }
 
+// ---- small helpers used everywhere ---------------------------------------------------
+
+// Changes credibility (never above the cap). Reaching zero ends the game.
 void GameEngine::adjustCred(int delta) {
-    credibility_ += delta;
-    if (credibility_ > rules_.maxCred)
-        credibility_ = rules_.maxCred;
-    if (credibility_ <= 0) {
-        credibility_ = 0;
+    credibilityScore += delta;
+    if (credibilityScore > gameRules.maxCred) credibilityScore = gameRules.maxCred;
+    if (credibilityScore <= 0) {
+        credibilityScore = 0;
         failGame("Credibility reached zero");
     }
 }
 
+// -5 credibility (-10 while the tower is degraded)
 void GameEngine::wrongCommand(const string& reason) {
-    int penalty = rules_.penWrong + (towerDegraded_ ? rules_.penTowerExtra : 0);
+    int penalty = gameRules.penWrong + (towerDegraded ? gameRules.penTowerExtra : 0);
     cout << "  [WRONG COMMAND] " << reason << "  Credibility -" << penalty << "\n";
-    if (history_)
-        history_->logCommand(tick_, "WRONG", "", reason);
+    if (commandHistory) commandHistory->logCommand(currentTick, "WRONG", "", reason);
     adjustCred(-penalty);
 }
 
 void GameEngine::failGame(const string& cause) {
-    if (gameOver_)
-        return;
-    gameOver_ = true;
-    won_ = false;
-    failureCause_ = cause;
+    if (gameOver) return;
+    gameOver = true;
+    gameWon = false;
+    gameFailureCause = cause;
     cout << "\n  *** MISSION FAILED: " << cause << " ***\n";
 }
 
+// Adds a new flight everywhere it needs to be: registry + hash, BST, AVL, queue or heap
 bool GameEngine::registerFlight(Flight* f) {
-    if (!reg_->addFlight(f)) {
-        delete f;
-        return false;
-    }
-    bst_->insert(f);
-    avl_->insert(f);
+    if (!crewRegistration->addFlight(f)) { delete f; return false; }    // duplicate callsign or table full
+    flightBst->insert(f);
+    flightAvl->insert(f);
     dispatchInsert(f);
     return true;
 }
 
-// Only holding flights enter the landing queue or heap.
+// Only flights that are still waiting for clearance sit in the queue/heap
 void GameEngine::dispatchInsert(Flight* f) {
-    if (f->status == FS_HOLDING)
-        dispatch_->insertByPriority(f);
+    if (f->status == FS_HOLDING) emergencyLanding->insertByPriority(f);
 }
 
-// Remove from the registry last; it deletes the flight.
+// Removes a flight from everything. The registry goes last because it deletes the Flight itself.
 void GameEngine::retireFlight(Flight* f) {
     string callsign = f->callsign;
-    dispatch_->removeFlight(f);
-    bst_->remove(callsign);
-    avl_->remove(callsign);
-    reg_->removeFlight(callsign);
+    emergencyLanding->removeFlight(f);
+    flightBst->remove(callsign);
+    flightAvl->remove(callsign);
+    crewRegistration->removeFlight(callsign);
 }
 
+// Works out the fastest route to a runway and stores it in the flight
 bool GameEngine::assignRoute(Flight* f, int runwayIdx, string& error) {
-    int source = graph_->findSector(f->currentSector);
-    if (source < 0) {
-        error = "flight is in an unknown sector";
-        return false;
-    }
-    Route r = router_->findFastestRoute(source, runwayIdx);
+    int source = airspaceGraph->findSector(f->currentSector);
+    if (source < 0) { error = "flight is in an unknown sector"; return false; }
+    Route r = routeFinder->findFastestRoute(source, runwayIdx);
     if (!r.found || r.length < 2) {
-        error = "no open corridor path from " + f->currentSector + " to " + graph_->getSectorName(runwayIdx);
+        error = "no open corridor path from " + f->currentSector + " to " + airspaceGraph->getSectorName(runwayIdx);
         return false;
     }
-    for (int i = 0; i < MAX_ROUTE_LEN; i++)
-        f->route[i] = (i < r.length) ? r.path[i] : -1;
+    for (int i = 0; i < MAX_ROUTE_LEN; i++) f->route[i] = (i < r.length) ? r.path[i] : -1;
     f->routeLen = r.length;
     f->routeIdx = 0;
-    f->hopTicksLeft = graph_->getWeight(r.path[0], r.path[1]);
-    f->assignedRunway = graph_->getSectorName(runwayIdx);
+    f->hopTicksLeft = airspaceGraph->getWeight(r.path[0], r.path[1]);
+    f->assignedRunway = airspaceGraph->getSectorName(runwayIdx);
     f->status = FS_CLEARED;
     return true;
 }
 
 void GameEngine::landFlight(Flight* f) {
     string callsign = f->callsign, runway = f->assignedRunway;
-    int runwayIdx = graph_->findSector(runway);
+    int runwayIdx = airspaceGraph->findSector(runway);
     bool wasEmergency = f->priorityLevel >= PR_FUEL && f->priorityLevel <= PR_MECHANICAL;
     cout << "  " << callsign << " landed safely on " << runway << ". LANDED.\n";
     if (wasEmergency) {
-        emergenciesResolved_++;
-        if (!graph_->isEmergencyRunway(runwayIdx)) {
-            cout << "  Emergency landing on a non-emergency runway! Credibility -" << rules_.penWrongRunway << "\n";
-            adjustCred(-rules_.penWrongRunway);
+        resolvedEmergencyCount++;
+        if (!airspaceGraph->isEmergencyRunway(runwayIdx)) {
+            cout << "  Emergency landing on a non-emergency runway! Credibility -" << gameRules.penWrongRunway << "\n";
+            adjustCred(-gameRules.penWrongRunway);
         }
     }
-    flightsLanded_++;
-    int before = credibility_;
-    adjustCred(rules_.gainLanding);
-    cout << "  Credibility +" << (credibility_ - before) << " -> " << credibility_ << "\n";
-    history_->logCommand(tick_, "LANDED", callsign, "on " + runway);
-    retireFlight(f);
+    landedFlightCount++;
+    int before = credibilityScore;
+    adjustCred(gameRules.gainLanding);
+    cout << "  Credibility +" << (credibilityScore - before) << " -> " << credibilityScore << "\n";
+    commandHistory->logCommand(currentTick, "LANDED", callsign, "on " + runway);
+    retireFlight(f);                           // f is gone after this line
 }
 
 void GameEngine::crashFlight(Flight* f, const string& why) {
     cout << "\n  *** SQUAWK 7700 *** " << f->callsign << " CRASHED (" << why << ")\n";
-    crashes_++;
-    history_->logCommand(tick_, "CRASH", f->callsign, why);
-    adjustCred(-rules_.penCrash);
+    crashCount++;
+    commandHistory->logCommand(currentTick, "CRASH", f->callsign, why);
+    adjustCred(-gameRules.penCrash);
     failGame("Crash: " + f->callsign + " (" + why + ")");
 }
 
+// Gives the flight its own pilot from crew.txt, or a random one from the pilot pool
 void GameEngine::assignPilot(Flight* f) {
     string name;
-    int pilots = reg_->countPilots();
-    if (pilots > 0 && reg_->getCrewNameAt(randomInt(0, pilots - 1), name, true))
-        f->pilotName = name;
-    else
-        f->pilotName = "Capt. Unknown";
+    int pilots = crewRegistration->countPilots();
+    if (pilots > 0 && crewRegistration->getCrewNameAt(randomInt(0, pilots - 1), name, true)) f->pilotName = name;
+    else f->pilotName = "Capt. Unknown";
 }
 
+// How many ticks the player gets for each kind of emergency
 int GameEngine::windowFor(int priority) const {
     switch (priority) {
-        case PR_WAR: return rules_.warWindow;
-        case PR_HIJACK: return rules_.hijackWindow;
-        case PR_CYBER: return rules_.cyberCorridorTicks;
-        case PR_FUEL: return rules_.fuelWindow;
-        case PR_MEDICAL: return rules_.medicalWindow;
-        case PR_WEATHER: return rules_.weatherWindow;
-        case PR_MECHANICAL: return rules_.mechanicalWindow;
-        default: return rules_.normalWindow;
+        case PR_WAR: return gameRules.warWindow;
+        case PR_HIJACK: return gameRules.hijackWindow;
+        case PR_CYBER: return gameRules.cyberCorridorTicks;
+        case PR_FUEL: return gameRules.fuelWindow;
+        case PR_MEDICAL: return gameRules.medicalWindow;
+        case PR_WEATHER: return gameRules.weatherWindow;
+        case PR_MECHANICAL: return gameRules.mechanicalWindow;
+        default: return gameRules.normalWindow;
     }
 }
 
 int GameEngine::ticksRemaining(const Flight* f) const {
-    return windowFor(f->priorityLevel) - (tick_ - f->emergencyStartTick);
+    return windowFor(f->priorityLevel) - (currentTick - f->emergencyStartTick);
 }
 
+// Accepts a sector number ("3") or name ("alpha_tree" / "Alpha Tree"). -1 if it doesn't exist.
 int GameEngine::resolveSector(const string& text) const {
     string t = trim(text);
     int index;
-    if (toInt(t, index))
-        return (index >= 0 && index < graph_->getSectorCount()) ? index : -1;
-    return graph_->findSector(replaceChar(t, '_', ' '));
+    if (toInt(t, index)) return (index >= 0 && index < airspaceGraph->getSectorCount()) ? index : -1;
+    return airspaceGraph->findSector(replaceChar(t, '_', ' '));
 }
 
+// Accepts "17" or "Runway 17". -1 if it isn't a runway.
 int GameEngine::resolveRunway(const string& text) const {
     string t = replaceChar(trim(text), '_', ' ');
     int number;
-    if (toInt(t, number) && number >= 0 && number <= 99)
-        t = "Runway " + twoDigits(number);
-    int index = graph_->findSector(t);
-    return (index >= 0 && graph_->isRunway(index)) ? index : -1;
+    if (toInt(t, number) && number >= 0 && number <= 99) t = "Runway " + twoDigits(number);
+    int index = airspaceGraph->findSector(t);
+    return (index >= 0 && airspaceGraph->isRunway(index)) ? index : -1;
 }
 
-// Pick a sector with a reachable emergency runway.
+// Picks a random sector from which an emergency runway can be reached in time
 int GameEngine::pickFeasibleSector(int priority, int window) const {
-    int n = graph_->getSectorCount();
+    int n = airspaceGraph->getSectorCount();
     for (int tries = 0; tries < 40; tries++) {
         int s = randomInt(0, n - 1);
-        if (graph_->getSectorKind(s) != SK_SECTOR)
-            continue;
-        if (priority == PR_NORMAL || priority == PR_HIJACK || priority == PR_CYBER)
-            return s;
-        Route r = router_->findNearestRunway(s, true);
-        if (r.found && r.totalCost <= window - 1)
-            return s;
+        if (airspaceGraph->getSectorKind(s) != SK_SECTOR) continue;
+        if (priority == PR_NORMAL || priority == PR_HIJACK || priority == PR_CYBER) return s;
+        Route r = routeFinder->findNearestRunway(s, true);
+        if (r.found && r.totalCost <= window - 1) return s;
     }
-    int tower = graph_->findSector("Control Tower");
+    int tower = airspaceGraph->findSector("Control Tower");
     return tower >= 0 ? tower : 0;
 }
 
 MissingFlight* GameEngine::findMissing(const string& name) const {
-    for (MissingFlight* m = missingHead_; m != nullptr; m = m->next)
-        if (equalsIgnoreCase(m->name, name))
-            return m;
+    for (MissingFlight* m = missingFlightHead; m != nullptr; m = m->next)
+        if (equalsIgnoreCase(m->name, name)) return m;
     return nullptr;
 }
 
-// Scheduled events
+// ---- spawning flights from scenario.txt ----------------------------------------------
 
 void GameEngine::spawnScheduledEvents() {
     bool headerShown = false;
-    for (int i = 0; i < scenarioCount_; i++) {
-        if (scenario_[i].done || scenario_[i].tick > tick_)
-            continue;
-        if (!headerShown) {
-            cout << "\n  --- Incoming traffic, tick " << tick_ << " ---\n";
-            headerShown = true;
-        }
-        scenario_[i].done = true;
-        spawnFromEvent(scenario_[i]);
-        if (gameOver_)
-            return;
+    for (int i = 0; i < scheduledEventCount; i++) {
+        if (scheduledEvents[i].done || scheduledEvents[i].tick > currentTick) continue;
+        if (!headerShown) { cout << "\n  --- Incoming traffic, tick " << currentTick << " ---\n"; headerShown = true; }
+        scheduledEvents[i].done = true;
+        spawnFromEvent(scheduledEvents[i]);
+        if (gameOver) return;
     }
 }
 
-// Missing flights stay outside the registry.
+// A missing flight goes to its own list, not the registry (it is off radar)
 void GameEngine::spawnMissing(const ScenarioEvent& e) {
     MissingFlight* m = new MissingFlight();
     m->name = e.callsign;
     int sector = resolveSector(e.sector);
-    m->lastKnownSector = (sector >= 0) ? graph_->getSectorName(sector) : string("Control Tower");
+    m->lastKnownSector = (sector >= 0) ? airspaceGraph->getSectorName(sector) : string("Control Tower");
     m->tickWindow = e.fuel;
     m->credThreshold = e.passengers;
-    m->spawnTick = tick_;
-    m->next = missingHead_;
-    missingHead_ = m;
+    m->spawnTick = currentTick;
+    m->next = missingFlightHead;
+    missingFlightHead = m;
     cout << "  *** SQUAWK 7600 *** " << m->name << " has gone silent. Last known sector: " << m->lastKnownSector << "\n"
-         << "  MISSING FLIGHT | search window: " << m->tickWindow
-         << " ticks | option [19] needs credibility >= " << m->credThreshold << "\n";
+         << "  MISSING FLIGHT | search window: " << m->tickWindow << " ticks | option [19] needs credibility >= "
+         << m->credThreshold << "\n";
 }
 
 void GameEngine::spawnFromEvent(ScenarioEvent& e) {
-    if (e.type == "MISSING") {
-        spawnMissing(e);
-        return;
-    }
+    if (e.type == "MISSING") { spawnMissing(e); return; }
 
     int priority = PR_NORMAL;
-    if (e.type == "FUEL")
-        priority = PR_FUEL;
-    else if (e.type == "MEDICAL")
-        priority = PR_MEDICAL;
-    else if (e.type == "WEATHER")
-        priority = PR_WEATHER;
-    else if (e.type == "MECHANICAL")
-        priority = PR_MECHANICAL;
-    else if (e.type == "HIJACK")
-        priority = PR_HIJACK;
-    else if (e.type == "CYBER")
-        priority = PR_CYBER;
-    else if (e.type == "WAR")
-        priority = PR_WAR;
+    if (e.type == "FUEL") priority = PR_FUEL;
+    else if (e.type == "MEDICAL") priority = PR_MEDICAL;
+    else if (e.type == "WEATHER") priority = PR_WEATHER;
+    else if (e.type == "MECHANICAL") priority = PR_MECHANICAL;
+    else if (e.type == "HIJACK") priority = PR_HIJACK;
+    else if (e.type == "CYBER") priority = PR_CYBER;
+    else if (e.type == "WAR") priority = PR_WAR;
 
-    if (reg_->findFlight(e.callsign) != nullptr) {
+    if (crewRegistration->findFlight(e.callsign) != nullptr) {
         cout << "  [warning] scenario callsign " << e.callsign << " already active - event skipped.\n";
         return;
     }
@@ -825,30 +695,27 @@ void GameEngine::spawnFromEvent(ScenarioEvent& e) {
     f->passengerCount = e.passengers;
     f->fuelRemaining = e.fuel;
     f->priorityLevel = priority;
-    f->arrivalTick = tick_;
-    f->emergencyStartTick = tick_;
+    f->arrivalTick = currentTick;
+    f->emergencyStartTick = currentTick;
 
-    // Use the specified sector or choose a fallback.
+    // sector: the one named in the file, or a random one ('*'); war aircraft start in the Restricted Zone
     int sector = (e.sector == "*" || e.sector == "-") ? -1 : resolveSector(e.sector);
     if (sector < 0) {
-        if (priority == PR_WAR)
-            sector = graph_->findSector("Restricted Zone");
-        if (sector < 0)
-            sector = pickFeasibleSector(priority, windowFor(priority));
+        if (priority == PR_WAR) sector = airspaceGraph->findSector("Restricted Zone");
+        if (sector < 0) sector = pickFeasibleSector(priority, windowFor(priority));
     }
-    f->currentSector = graph_->getSectorName(sector);
+    f->currentSector = airspaceGraph->getSectorName(sector);
 
-    // Use the nearest runway if none is specified.
+    // runway: the one named in the file, otherwise the nearest one
     int runway = resolveRunway(e.runway);
     if (runway < 0) {
-        Route r = router_->findNearestRunway(sector, priority != PR_NORMAL);
-        if (!r.found)
-            r = router_->findNearestRunway(sector, false);
-        if (r.found)
-            runway = r.path[r.length - 1];
+        Route r = routeFinder->findNearestRunway(sector, priority != PR_NORMAL);
+        if (!r.found) r = routeFinder->findNearestRunway(sector, false);
+        if (r.found) runway = r.path[r.length - 1];
     }
-    f->assignedRunway = (runway >= 0) ? graph_->getSectorName(runway) : string("");
+    f->assignedRunway = (runway >= 0) ? airspaceGraph->getSectorName(runway) : string("");
 
+    // who is behind the hijack / cyber attack / war event
     int pick = randomInt(0, 2);
     bool randomThreat = (e.threat == "*" || e.threat == "-");
     if (priority == PR_HIJACK)
@@ -858,13 +725,12 @@ void GameEngine::spawnFromEvent(ScenarioEvent& e) {
     if (priority == PR_WAR)
         f->threatName = randomThreat ? string("NullAir hostile") : e.threat;
 
-    // Choose a corridor between two regular sectors.
+    // a cyber attack hits one inner corridor (both ends are plain sectors)
     if (priority == PR_CYBER) {
-        int endA[64], endB[64], options = 0, n = graph_->getSectorCount();
+        int endA[64], endB[64], options = 0, n = airspaceGraph->getSectorCount();
         for (int i = 0; i < n; i++)
             for (int j = i + 1; j < n && options < 64; j++)
-                if (graph_->getSectorKind(i) == SK_SECTOR && graph_->getSectorKind(j) == SK_SECTOR &&
-                    graph_->getRawWeight(i, j) > 0) {
+                if (airspaceGraph->getSectorKind(i) == SK_SECTOR && airspaceGraph->getSectorKind(j) == SK_SECTOR && airspaceGraph->getRawWeight(i, j) > 0) {
                     endA[options] = i;
                     endB[options] = j;
                     options++;
@@ -877,228 +743,200 @@ void GameEngine::spawnFromEvent(ScenarioEvent& e) {
     }
     assignPilot(f);
 
-    // Save the details before registerFlight can delete the flight.
+    // copy what the announcement needs, because registerFlight may delete f
     string callsign = f->callsign, type = f->aircraftType, sectorName = f->currentSector;
     string threat = f->threatName, pilot = f->pilotName;
     int a = f->corridorA, b = f->corridorB;
-    if (!registerFlight(f))
-        return;
+    if (!registerFlight(f)) return;
 
     switch (priority) {
         case PR_HIJACK:
-            cout << "  *** MAYDAY MAYDAY MAYDAY ***\n  " << callsign << ": \"Mayday, Mayday, Mayday, this is "
-                 << callsign
+            cout << "  *** MAYDAY MAYDAY MAYDAY ***\n  " << callsign << ": \"Mayday, Mayday, Mayday, this is " << callsign
                  << ", suspected hijack, squawking 7500. Request immediate assistance.\"\n  THREAT: " << threat
-                 << " | PRIORITY: HIJACK (Level 2) | WINDOW: " << rules_.hijackWindow
-                 << " ticks | Sector: " << sectorName << "\n";
+                 << " | PRIORITY: HIJACK (Level 2) | WINDOW: " << gameRules.hijackWindow << " ticks | Sector: " << sectorName << "\n";
             break;
         case PR_WAR:
-            cout << "  *** CHECK SIX *** Bandit confirmed: " << callsign << " (" << type << ", pilot " << pilot
-                 << ") entering " << sectorName << ".\n  PRIORITY: WAR (Level 1) | WINDOW: " << rules_.warWindow
+            cout << "  *** CHECK SIX *** Bandit confirmed: " << callsign << " (" << type << ", pilot " << pilot << ") entering "
+                 << sectorName << ".\n  PRIORITY: WAR (Level 1) | WINDOW: " << gameRules.warWindow
                  << " ticks | use [07] clear or [09] intercept\n";
             break;
         case PR_CYBER:
             cout << "  *** CYBER ALERT *** " << threat << " is attacking " << callsign << "'s link.\n  Corridor "
-                 << (a >= 0 ? graph_->getSectorName(a) + " <-> " + graph_->getSectorName(b) : string("(none)"))
-                 << " is DEGRADED. Counter with [11] within " << rules_.cyberCorridorTicks
-                 << " ticks or it is disabled; tower falls at " << rules_.cyberTowerTicks << ".\n";
+                 << (a >= 0 ? airspaceGraph->getSectorName(a) + " <-> " + airspaceGraph->getSectorName(b) : string("(none)"))
+                 << " is DEGRADED. Counter with [11] within " << gameRules.cyberCorridorTicks
+                 << " ticks or it is disabled; tower falls at " << gameRules.cyberTowerTicks << ".\n";
             break;
         case PR_FUEL:
             cout << "  *** PAN-PAN PAN-PAN PAN-PAN *** " << callsign << ": \"Bingo fuel, request immediate landing.\" ("
-                 << sectorName << ") WINDOW: " << rules_.fuelWindow << " ticks\n";
+                 << sectorName << ") WINDOW: " << gameRules.fuelWindow << " ticks\n";
             break;
         case PR_MEDICAL:
             cout << "  *** MAYDAY MAYDAY MAYDAY *** " << callsign << ": \"Onboard medical emergency, " << type << " in "
-                 << sectorName << ".\" WINDOW: " << rules_.medicalWindow << " ticks\n";
+                 << sectorName << ".\" WINDOW: " << gameRules.medicalWindow << " ticks\n";
             break;
         case PR_WEATHER:
             cout << "  *** PAN-PAN PAN-PAN PAN-PAN *** " << callsign << ": \"Weather diversion needed, " << sectorName
-                 << ".\" Reroute with [08] within " << rules_.weatherWindow << " ticks\n";
+                 << ".\" Reroute with [08] within " << gameRules.weatherWindow << " ticks\n";
             break;
         case PR_MECHANICAL:
-            cout << "  *** SQUAWK 7700 *** " << callsign << ": \"Engine failure in " << sectorName
-                 << ".\" WINDOW: " << rules_.mechanicalWindow << " ticks\n";
+            cout << "  *** SQUAWK 7700 *** " << callsign << ": \"Engine failure in " << sectorName << ".\" WINDOW: "
+                 << gameRules.mechanicalWindow << " ticks\n";
             break;
         default:
             cout << "  " << callsign << " (" << type << ") enters airspace at " << sectorName << ", routine arrival.\n";
     }
 }
 
-// Turn simulation
+// ---- the tick: everything that happens by itself after the player's turn ----------------
 
 void GameEngine::advanceTick() {
-    cout << "\n[End of turn - simulation advancing]\nTICK " << (tick_ + 1 > rules_.maxTicks ? tick_ : tick_ + 1)
-         << " / " << rules_.maxTicks << "\nSimulation advance:\n";
+    cout << "\n[End of turn - simulation advancing]\nTICK " << (currentTick + 1 > gameRules.maxTicks ? currentTick : currentTick + 1)
+         << " / " << gameRules.maxTicks << "\nSimulation advance:\n";
     moveFlights();
-    if (!gameOver_)
-        processEscalations();
-    if (!gameOver_)
-        checkMissingFlights();
-    if (gameOver_)
-        return;
-    if (tick_ >= rules_.maxTicks) {
-        won_ = true;
-        gameOver_ = true;
+    if (!gameOver) processEscalations();
+    if (!gameOver) checkMissingFlights();
+    if (gameOver) return;
+    if (currentTick >= gameRules.maxTicks) {            // that was the last tick and we are still alive
+        gameWon = true;
+        gameOver = true;
         return;
     }
-    tick_++;
+    currentTick++;
     spawnScheduledEvents();
 }
 
-// Try another route when a corridor closes.
+// A corridor on the route got shut by a cyber attack: find a new way, or go back to holding
 void GameEngine::replanFlight(Flight* f) {
     string error;
-    int runway = graph_->findSector(f->assignedRunway);
+    int runway = airspaceGraph->findSector(f->assignedRunway);
     if (runway >= 0 && assignRoute(f, runway, error)) {
         cout << "  " << f->callsign << " re-vectored: corridor closed, new route to " << f->assignedRunway << ".\n";
         return;
     }
-    int source = graph_->findSector(f->currentSector);
-    Route r = router_->findNearestRunway(source, false);
+    int source = airspaceGraph->findSector(f->currentSector);
+    Route r = routeFinder->findNearestRunway(source, false);
     if (r.found && assignRoute(f, r.path[r.length - 1], error)) {
         cout << "  " << f->callsign << " diverted to " << f->assignedRunway << ".\n";
         return;
     }
-    f->status = FS_HOLDING;
+    f->status = FS_HOLDING;                    // nowhere to go: back into the waiting line
     f->routeLen = 0;
     f->routeIdx = 0;
     dispatchInsert(f);
     cout << "  " << f->callsign << ": no open route - entering Holding Pattern.\n";
 }
 
+// Step 1 and 2 of the tick: fuel, movement, landings, fuel crashes
 void GameEngine::moveFlights() {
-    int n = reg_->getFlightCount();
-    if (n == 0) {
-        cout << "  (no active flights)\n";
-        return;
-    }
+    int n = crewRegistration->getFlightCount();
+    if (n == 0) { cout << "  (no active flights)\n"; return; }
 
-    // Copy flight pointers before landings remove them from the list.
+    // copy the flights into an array first, because landing removes them from the registry list
     Flight** flights = new Flight*[n];
     int* oldFuel = new int[n];
     int count = 0;
-    for (Flight* f = reg_->head(); f != nullptr && count < n; f = f->next) {
+    for (Flight* f = crewRegistration->head(); f != nullptr && count < n; f = f->next) {
         flights[count] = f;
         oldFuel[count] = f->fuelRemaining;
         count++;
     }
 
-    reg_->updateAllFlights();
+    crewRegistration->updateAllFlights();                  // everyone burns 1 fuel (Module 1)
 
     for (int i = 0; i < count; i++) {
         Flight* f = flights[i];
-        cout << "  " << f->callsign << " fuel " << twoDigits(oldFuel[i]) << " -> " << twoDigits(f->fuelRemaining)
-             << "\n";
-        if (f->status != FS_CLEARED)
-            continue;
+        cout << "  " << f->callsign << " fuel " << twoDigits(oldFuel[i]) << " -> " << twoDigits(f->fuelRemaining) << "\n";
+        if (f->status != FS_CLEARED) continue;
 
-        for (int s = f->routeIdx; s < f->routeLen - 1; s++)
-            if (graph_->getWeight(f->route[s], f->route[s + 1]) < 0) {
-                replanFlight(f);
-                break;
-            }
-        if (f->status != FS_CLEARED)
-            continue;
+        for (int s = f->routeIdx; s < f->routeLen - 1; s++)       // did a cyber attack shut a corridor ahead?
+            if (airspaceGraph->getWeight(f->route[s], f->route[s + 1]) < 0) { replanFlight(f); break; }
+        if (f->status != FS_CLEARED) continue;
 
         f->hopTicksLeft--;
-        if (f->hopTicksLeft <= 0) {
-            string from = graph_->getSectorName(f->route[f->routeIdx]);
+        if (f->hopTicksLeft <= 0) {            // finished this corridor: arrive in the next sector
+            string from = airspaceGraph->getSectorName(f->route[f->routeIdx]);
             f->routeIdx++;
-            f->currentSector = graph_->getSectorName(f->route[f->routeIdx]);
+            f->currentSector = airspaceGraph->getSectorName(f->route[f->routeIdx]);
             cout << "  " << f->callsign << " traversed " << from << " -> " << f->currentSector << ".\n";
-            if (f->routeIdx >= f->routeLen - 1) {
-                landFlight(f);
-                flights[i] = nullptr;
-                continue;
-            }
-            f->hopTicksLeft = graph_->getWeight(f->route[f->routeIdx], f->route[f->routeIdx + 1]);
+            if (f->routeIdx >= f->routeLen - 1) { landFlight(f); flights[i] = nullptr; continue; }
+            f->hopTicksLeft = airspaceGraph->getWeight(f->route[f->routeIdx], f->route[f->routeIdx + 1]);
         }
     }
-    for (int i = 0; i < count && !gameOver_; i++) // Flights that run out of fuel before landing crash.
-        if (flights[i] != nullptr && flights[i]->fuelRemaining <= 0)
-            crashFlight(flights[i], "out of fuel");
+    for (int i = 0; i < count && !gameOver; i++)               // no fuel left and not landed = crash
+        if (flights[i] != nullptr && flights[i]->fuelRemaining <= 0) crashFlight(flights[i], "out of fuel");
     delete[] flights;
     delete[] oldFuel;
 }
 
+// Step 3 of the tick: has any emergency run out of time?
 void GameEngine::processEscalations() {
-    int n = reg_->getFlightCount();
-    if (n == 0)
-        return;
+    int n = crewRegistration->getFlightCount();
+    if (n == 0) return;
     Flight** flights = new Flight*[n];
     int count = 0;
-    for (Flight* f = reg_->head(); f != nullptr && count < n; f = f->next)
-        flights[count++] = f;
+    for (Flight* f = crewRegistration->head(); f != nullptr && count < n; f = f->next) flights[count++] = f;
 
-    for (int i = 0; i < count && !gameOver_; i++) {
+    for (int i = 0; i < count && !gameOver; i++) {
         Flight* f = flights[i];
-        int elapsed = tick_ - f->emergencyStartTick + 1;
+        int elapsed = currentTick - f->emergencyStartTick + 1;        // turns the player has had so far
         switch (f->priorityLevel) {
             case PR_WAR:
-                if (elapsed >= rules_.warWindow) {
-                    breaches_++;
+                if (elapsed >= gameRules.warWindow) {
+                    breachCount++;
                     failGame("War failure: hostile " + f->callsign + " was not cleared or intercepted");
                 }
                 break;
             case PR_HIJACK:
-                if (elapsed >= rules_.hijackWindow) {
-                    hijacks_++;
-                    adjustCred(-rules_.penFailHijack);
+                if (elapsed >= gameRules.hijackWindow) {
+                    hijackCount++;
+                    adjustCred(-gameRules.penFailHijack);
                     failGame("Hijack succeeded: " + f->callsign + " was not intercepted in time");
                 }
                 break;
             case PR_CYBER: {
-                // Stage 1: corridor disabled. Stage 2: tower degraded.
+                // stage 1 = a corridor goes down, stage 2 = the Control Tower is degraded
                 int stage = f->cyberStage;
-                if (elapsed >= rules_.cyberCorridorTicks && stage < 1) {
+                if (elapsed >= gameRules.cyberCorridorTicks && stage < 1) {
                     stage = 1;
                     cout << "  CYBER: " << f->callsign << " attack not countered - corridor DISABLED.\n";
                 }
-                if (elapsed >= rules_.cyberTowerTicks && f->cyberStage < 2 && stage < 2) {
+                if (elapsed >= gameRules.cyberTowerTicks && f->cyberStage < 2 && stage < 2) {
                     stage = 2;
-                    cout << "  CYBER: Control Tower DEGRADED - routing costs 2 actions, penalties +"
-                         << rules_.penTowerExtra << ".\n";
-                    if (!towerBreachCounted_) {
-                        towerBreachCounted_ = true;
-                        breaches_++;
-                        adjustCred(-rules_.penFailCyber);
+                    cout << "  CYBER: Control Tower DEGRADED - routing costs 2 actions, penalties +" << gameRules.penTowerExtra << ".\n";
+                    if (!towerBreachCounted) {
+                        towerBreachCounted = true;
+                        breachCount++;
+                        adjustCred(-gameRules.penFailCyber);
                     }
-                    if (rules_.cyberTowerFatal)
-                        failGame("Cyber breach: Control Tower taken down");
+                    if (gameRules.cyberTowerFatal) failGame("Cyber breach: Control Tower taken down");
                 }
-                if (stage != f->cyberStage) {
-                    f->cyberStage = stage;
-                    recomputeCyberEffects();
-                }
+                if (stage != f->cyberStage) { f->cyberStage = stage; recomputeCyberEffects(); }
                 break;
             }
             case PR_FUEL:
-                if (elapsed >= rules_.fuelWindow)
-                    crashFlight(f, "low-fuel emergency not landed in time");
+                if (elapsed >= gameRules.fuelWindow) crashFlight(f, "low-fuel emergency not landed in time");
                 break;
             case PR_MEDICAL:
-                if (elapsed >= rules_.medicalWindow) {
-                    cout << "  PASSENGER CASUALTY aboard " << f->callsign
-                         << " (medical emergency ignored). Credibility -" << rules_.penMedical << "\n";
-                    history_->logCommand(tick_, "CASUALTY", f->callsign, "medical window expired");
+                if (elapsed >= gameRules.medicalWindow) {
+                    cout << "  PASSENGER CASUALTY aboard " << f->callsign << " (medical emergency ignored). Credibility -"
+                         << gameRules.penMedical << "\n";
+                    commandHistory->logCommand(currentTick, "CASUALTY", f->callsign, "medical window expired");
                     retireFlight(f);
-                    adjustCred(-rules_.penMedical);
+                    adjustCred(-gameRules.penMedical);
                 }
                 break;
             case PR_WEATHER:
-                if (elapsed >= rules_.weatherWindow)
-                    crashFlight(f, "weather diversion not rerouted");
+                if (elapsed >= gameRules.weatherWindow) crashFlight(f, "weather diversion not rerouted");
                 break;
             case PR_MECHANICAL:
-                if (elapsed >= rules_.mechanicalWindow)
-                    crashFlight(f, "mechanical failure not landed in time");
+                if (elapsed >= gameRules.mechanicalWindow) crashFlight(f, "mechanical failure not landed in time");
                 break;
             case PR_NORMAL:
-                // Promote overdue holding flights to fuel emergencies.
-                if (f->status == FS_HOLDING && elapsed >= rules_.normalWindow && f->airline != "NullAir") {
-                    dispatch_->removeFlight(f);
+                // a routine flight that waited too long runs low on fuel and becomes a fuel emergency
+                if (f->status == FS_HOLDING && elapsed >= gameRules.normalWindow && f->airline != "NullAir") {
+                    emergencyLanding->removeFlight(f);
                     f->priorityLevel = PR_FUEL;
-                    f->emergencyStartTick = tick_ + 1;
+                    f->emergencyStartTick = currentTick + 1;
                     dispatchInsert(f);
                     cout << "  " << f->callsign << " declares BINGO FUEL (routine arrival waited " << elapsed
                          << " ticks). Priority -> FUEL.\n";
@@ -1110,173 +948,144 @@ void GameEngine::processEscalations() {
     delete[] flights;
 }
 
-// Check missing-flight deadlines.
+// Step 4 of the tick: a missing flight nobody found drifts into the Restricted Zone
 void GameEngine::checkMissingFlights() {
-    for (MissingFlight* m = missingHead_; m != nullptr && !gameOver_; m = m->next) {
-        if (m->located)
-            continue;
-        int elapsed = tick_ - m->spawnTick + 1;
+    for (MissingFlight* m = missingFlightHead; m != nullptr && !gameOver; m = m->next) {
+        if (m->located) continue;
+        int elapsed = currentTick - m->spawnTick + 1;
         if (elapsed >= m->tickWindow) {
-            breaches_++;
+            breachCount++;
             cout << "  HIJACK-STYLE ALARM: " << m->name << " drifted into the Restricted Zone!\n";
             failGame("Restricted Zone breach: missing flight " + m->name + " was not located in time");
         }
     }
 }
 
-// Reapply effects from active cyber attacks.
+// Rebuilds which corridors are shut and whether the tower is degraded, based on the
+// cyber attacks that are still active. Also used when an undo brings an attack back.
 void GameEngine::recomputeCyberEffects() {
-    graph_->enableAllCorridors();
-    towerDegraded_ = false;
-    for (Flight* f = reg_->head(); f != nullptr; f = f->next)
+    airspaceGraph->enableAllCorridors();
+    towerDegraded = false;
+    for (Flight* f = crewRegistration->head(); f != nullptr; f = f->next)
         if (f->priorityLevel == PR_CYBER && !f->resolved) {
-            if (f->cyberStage >= 1 && f->corridorA >= 0)
-                graph_->setCorridorEnabled(f->corridorA, f->corridorB, false);
-            if (f->cyberStage >= 2)
-                towerDegraded_ = true;
+            if (f->cyberStage >= 1 && f->corridorA >= 0) airspaceGraph->setCorridorEnabled(f->corridorA, f->corridorB, false);
+            if (f->cyberStage >= 2) towerDegraded = true;
         }
 }
 
-// Game screens
+// ---- what the player sees -----------------------------------------------------------
 
-static void boxLine(const string& text) {
-    cout << "| " << padRight(text, 56) << " |\n";
-}
+static void boxLine(const string& text) { cout << "| " << padRight(text, 56) << " |\n"; }
 
 void GameEngine::displayState() const {
-    int seconds = (tick_ - 1) * 30;
-    string actions = to_string(rules_.actionsPerTurn);
+    int seconds = (currentTick - 1) * 30;
+    string actions = to_string(gameRules.actionsPerTurn);
     cout << "\n+----------------------------------------------------------+\n";
-    boxLine("TICK " + twoDigits(tick_) + " / " + to_string(rules_.maxTicks) + " | Time: " + twoDigits(seconds / 60) +
-            ":" + twoDigits(seconds % 60) + " | Actions: " + actions + "/" + actions);
-    boxLine("Credibility: " + to_string(credibility_) + " | Active Flights: " + to_string(reg_->getFlightCount()) +
-            " | Pending Emerg: " + to_string(dispatch_->emergencyCount()));
-    if (towerDegraded_)
-        boxLine("!! TOWER DEGRADED: routing costs 2 actions, penalties +5 !!");
+    boxLine("TICK " + twoDigits(currentTick) + " / " + to_string(gameRules.maxTicks) + " | Time: " + twoDigits(seconds / 60) + ":" +
+            twoDigits(seconds % 60) + " | Actions: " + actions + "/" + actions);
+    boxLine("Credibility: " + to_string(credibilityScore) + " | Active Flights: " + to_string(crewRegistration->getFlightCount()) +
+            " | Pending Emerg: " + to_string(emergencyLanding->emergencyCount()));
+    if (towerDegraded) boxLine("!! TOWER DEGRADED: routing costs 2 actions, penalties +5 !!");
     cout << "+----------------------------------------------------------+\n";
     displayRadar();
 }
 
 void GameEngine::displayRadar() const {
     cout << "RADAR\n";
-    if (reg_->getFlightCount() == 0)
-        cout << "  (sky is clear)\n";
-    for (Flight* f = reg_->head(); f != nullptr; f = f->next) {
+    if (crewRegistration->getFlightCount() == 0) cout << "  (sky is clear)\n";
+    for (Flight* f = crewRegistration->head(); f != nullptr; f = f->next) {
         cout << "  [" << f->currentSector << "] " << f->callsign << " " << f->aircraftType << " -> "
-             << (f->assignedRunway.empty() ? string("(no runway yet)") : f->assignedRunway) << " | fuel "
-             << f->fuelRemaining << " | " << (f->status == FS_CLEARED ? "CLEARED" : "HOLDING");
-        if (f->priorityLevel < PR_NORMAL)
-            cout << " | " << priorityName(f->priorityLevel) << " T-" << ticksRemaining(f);
-        if (f->fuelRemaining <= 3)
-            cout << " | LOW FUEL!";
+             << (f->assignedRunway.empty() ? string("(no runway yet)") : f->assignedRunway)
+             << " | fuel " << f->fuelRemaining << " | " << (f->status == FS_CLEARED ? "CLEARED" : "HOLDING");
+        if (f->priorityLevel < PR_NORMAL) cout << " | " << priorityName(f->priorityLevel) << " T-" << ticksRemaining(f);
+        if (f->fuelRemaining <= 3) cout << " | LOW FUEL!";
         cout << " | " << f->pilotName << "\n";
     }
-    for (MissingFlight* m = missingHead_; m != nullptr; m = m->next)
+    for (MissingFlight* m = missingFlightHead; m != nullptr; m = m->next)
         if (!m->located)
             cout << "  [LOST] " << m->name << " last seen " << m->lastKnownSector << " | window T-"
-                 << (m->tickWindow - (tick_ - m->spawnTick)) << " | needs cred >= " << m->credThreshold << "\n";
+                 << (m->tickWindow - (currentTick - m->spawnTick)) << " | needs cred >= " << m->credThreshold << "\n";
 }
 
 void GameEngine::showGameMenu() const {
     cout << "\n------------------------- GAME MENU -------------------------\n";
-    if (menuCount_ > 0)
-        for (int i = 0; i < menuCount_; i++)
-            cout << menuLines_[i] << "\n";
-    else
-        cout
-            << "(gamemenu.txt not found)\n[01] Register Aircraft   [02] Register Crew   [03] Search Flight   [04] Add Normal\n"
-               "[05] Add Emergency   [06] Next Landing   [07] Clear   [08] Reroute   [09] Intercept   [10] Escalate\n"
-               "[11] Counter Cyber   [12] Undo   [13] Pending   [14] Crew   [15] Flights   [16] Airspace   [17] BFS\n"
-               "[18] DFS   [19] Missing Search   [20] Fastest Route   [21] MST   [22] BST vs AVL   [23] End Turn   [24] Exit\n";
+    if (menuLineCount > 0) for (int i = 0; i < menuLineCount; i++) cout << menuTextLines[i] << "\n";
+    else cout << "(gamemenu.txt not found)\n[01] Register Aircraft   [02] Register Crew   [03] Search Flight   [04] Add Normal\n"
+                 "[05] Add Emergency   [06] Next Landing   [07] Clear   [08] Reroute   [09] Intercept   [10] Escalate\n"
+                 "[11] Counter Cyber   [12] Undo   [13] Pending   [14] Crew   [15] Flights   [16] Airspace   [17] BFS\n"
+                 "[18] DFS   [19] Missing Search   [20] Fastest Route   [21] MST   [22] BST vs AVL   [23] End Turn   [24] Exit\n";
     cout << "-------------------------------------------------------------\n";
 }
 
-// Game loop
-static void clearScreen() {
-    int result = system("cls");
-    (void)result;
-}
+// ---- the game loop: one pass = one turn = one tick ---------------------------------------
+
 void GameEngine::playGame() {
-    spawnScheduledEvents();
-    while (!gameOver_ && !quit_) {
-        clearScreen();
+    spawnScheduledEvents();                    // anything scheduled for tick 1
+    while (!gameOver && !quitRequested) {
         displayState();
         showGameMenu();
-        actionsLeft_ = rules_.actionsPerTurn;
-        endTurnRequested_ = false;
-        while (actionsLeft_ > 0 && !endTurnRequested_ && !gameOver_ && !quit_) {
-            cout << "Actions left: " << actionsLeft_ << "/" << rules_.actionsPerTurn
-                 << "  ('?' shows the menu, 23 ends the turn)\n";
+        remainingActions = gameRules.actionsPerTurn;
+        turnEndRequested = false;
+        while (remainingActions > 0 && !turnEndRequested && !gameOver && !quitRequested) {
+            cout << "Actions left: " << remainingActions << "/" << gameRules.actionsPerTurn << "  ('?' shows the menu, 23 ends the turn)\n";
             string line;
-            if (!readInputLine("Choice: ", line)) {
-                quit_ = true;
-                failureCause_ = "Input stream closed";
-                break;
-            }
-            if (line.empty())
-                continue;
-            if (line == "?") {
-                showGameMenu();
-                continue;
-            }
+            if (!readInputLine("Choice: ", line)) { quitRequested = true; gameFailureCause = "Input stream closed"; break; }
+            if (line.empty()) continue;
+            if (line == "?") { showGameMenu(); continue; }
             int choice;
-            if (!toInt(line, choice)) {
-                wrongCommand("Invalid menu choice '" + line + "'");
-                continue;
-            }
+            if (!toInt(line, choice)) { wrongCommand("Invalid menu choice '" + line + "'"); continue; }
             handleChoice(choice);
         }
-        if (gameOver_ || quit_)
-            break;
-        if (!endTurnRequested_)
-            cout << "\n[All actions used - the turn ends automatically]\n";
+        if (gameOver || quitRequested) break;
+        if (!turnEndRequested) cout << "\n[All actions used - the turn ends automatically]\n";
         advanceTick();
-        if (!gameOver_)
-            ask("\nPress Enter to continue...");
     }
 }
-// Module 10 - Menu Commands
-// Commands 07-11 save a snapshot for undo.
+
+// ===========================================================================
+// MODULE 10 (Student 3) - Game Loop & UI : the 24 menu commands
+//
+// Every command checks its input and reports back with one of three results:
+//   CMD_OK      it worked, so it uses up an action
+//   CMD_WRONG   wrong command: -5 credibility, no action used up
+//   CMD_NOCOST  nothing happened, no penalty
+// Commands 07-11 are undoable, so they save a snapshot BEFORE changing the flight.
+// ===========================================================================
 
 void GameEngine::handleChoice(int choice) {
-    if (choice < 1 || choice > 24) {
-        wrongCommand("Invalid menu choice " + to_string(choice));
-        return;
-    }
+    if (choice < 1 || choice > 24) { wrongCommand("Invalid menu choice " + to_string(choice)); return; }
 
-    bool isFree =
-        (choice == 13 || choice == 14 || choice == 15 || choice == 16 || choice == 22 || choice == 23 || choice == 24);
+    bool isFree = (choice == 13 || choice == 14 || choice == 15 || choice == 16 || choice == 22 || choice == 23 || choice == 24);
     bool isRouting = (choice == 6 || choice == 7 || choice == 8 || choice == 20);
     int cost = isFree ? 0 : 1;
-    if (isRouting && towerDegraded_)
-        cost = 2;
-    if (cost > actionsLeft_) {
+    if (isRouting && towerDegraded) cost = 2;      // a degraded tower makes routing cost 2 actions
+    if (cost > remainingActions) {
         cout << "  Not enough actions: this command costs " << cost << " (tower degraded). Use [23] to end the turn.\n";
         return;
     }
 
     CmdResult result = CMD_OK;
     switch (choice) {
-        case 1: result = cmdRegisterAircraft(0); break;
-        case 2: result = cmdRegisterCrew(); break;
-        case 3: result = cmdSearchFlight(); break;
-        case 4: result = cmdRegisterAircraft(1); break;
-        case 5: result = cmdRegisterAircraft(2); break;
-        case 6: result = cmdProcessNext(); break;
-        case 7: result = cmdClearFlight(); break;
-        case 8: result = cmdReroute(); break;
-        case 9: result = cmdIntercept(); break;
+        case 1:  result = cmdRegisterAircraft(0); break;
+        case 2:  result = cmdRegisterCrew(); break;
+        case 3:  result = cmdSearchFlight(); break;
+        case 4:  result = cmdRegisterAircraft(1); break;
+        case 5:  result = cmdRegisterAircraft(2); break;
+        case 6:  result = cmdProcessNext(); break;
+        case 7:  result = cmdClearFlight(); break;
+        case 8:  result = cmdReroute(); break;
+        case 9:  result = cmdIntercept(); break;
         case 10: result = cmdEscalate(); break;
         case 11: result = cmdCounterCyber(); break;
         case 12: result = cmdUndo(); break;
-        case 13: dispatch_->displayPending(); break;
-        case 14: reg_->displayAllCrew(); break;
+        case 13: emergencyLanding->displayPending(); break;
+        case 14: crewRegistration->displayAllCrew(); break;
         case 15:
-            reg_->displayAllFlights();
+            crewRegistration->displayAllFlights();
             cout << "Manifest (BST in-order, alphabetical):\n";
-            bst_->inorderTraversal();
-            reg_->displayHashStats();
-            history_->displayHistory(5);
+            flightBst->inorderTraversal();
+            crewRegistration->displayHashStats();
+            commandHistory->displayHistory(5);
             break;
         case 16: cmdDisplayAirspace(); break;
         case 17: result = cmdBfs(); break;
@@ -1285,59 +1094,48 @@ void GameEngine::handleChoice(int choice) {
         case 20: result = cmdFastestRoute(); break;
         case 21: result = cmdMst(); break;
         case 22: cmdCompareTrees(); break;
-        case 23:
-            endTurnRequested_ = true;
-            cout << "  Ending turn...\n";
-            break;
+        case 23: turnEndRequested = true; cout << "  Ending turn...\n"; break;
         case 24: {
             string answer = ask("  Exiting counts as a LOSS with your current score. Confirm (y/n): ");
-            if (equalsIgnoreCase(answer, "y")) {
-                quit_ = true;
-                failureCause_ = "Exited to main menu";
-            }
+            if (equalsIgnoreCase(answer, "y")) { quitRequested = true; gameFailureCause = "Exited to main menu"; }
             break;
         }
     }
-    if (result == CMD_OK)
-        actionsLeft_ -= cost;
-    if (inputClosed()) {
-        quit_ = true;
-        failureCause_ = "Input stream closed";
-    }
+    if (result == CMD_OK) remainingActions -= cost;
+    if (inputClosed()) { quitRequested = true; gameFailureCause = "Input stream closed"; }
 }
 
+// A war/hijack/cyber threat is solved: the flight goes back to normal flow and the player is rewarded
 void GameEngine::settleThreat(Flight* f, int gain) {
-    dispatch_->removeFlight(f);
+    emergencyLanding->removeFlight(f);
     f->resolved = true;
     f->priorityLevel = PR_NORMAL;
     f->status = FS_HOLDING;
     f->routeLen = 0;
     f->routeIdx = 0;
     f->hopTicksLeft = 0;
-    f->emergencyStartTick = tick_;
+    f->emergencyStartTick = currentTick;
     dispatchInsert(f);
-    int before = credibility_;
+    int before = credibilityScore;
     adjustCred(gain);
-    emergenciesResolved_++;
-    history_->setTopDeltas(credibility_ - before, 1); // Save reward changes for undo.
-    cout << "  Credibility +" << (credibility_ - before) << " -> " << credibility_ << "\n";
+    resolvedEmergencyCount++;
+    commandHistory->setTopDeltas(credibilityScore - before, 1);       // remembered so undo can take it back
+    cout << "  Credibility +" << (credibilityScore - before) << " -> " << credibilityScore << "\n";
 }
 
+// Sends a flight to a runway (the route was already checked) and prints the radio chatter
 void GameEngine::clearFlightCore(Flight* f, int runwayIdx, const char* snapshotAction) {
-    if (snapshotAction)
-        history_->pushSnapshot(f, snapshotAction);
-    dispatch_->removeFlight(f);
+    if (snapshotAction) commandHistory->pushSnapshot(f, snapshotAction);   // save the "before" picture first
+    emergencyLanding->removeFlight(f);                                      // cleared flights leave the waiting line
     string error;
     assignRoute(f, runwayIdx, error);
-    if (snapshotAction)
-        history_->setTopDeltas(0, 0);
-    string runway = graph_->getSectorName(runwayIdx);
-    cout << "  CRO: \"" << f->callsign << ", vector " << graph_->getSectorName(f->route[1]) << ", cleared for landing "
-         << runway << ".\"\n"
+    if (snapshotAction) commandHistory->setTopDeltas(0, 0);
+    string runway = airspaceGraph->getSectorName(runwayIdx);
+    cout << "  CRO: \"" << f->callsign << ", vector " << airspaceGraph->getSectorName(f->route[1]) << ", cleared for landing " << runway << ".\"\n"
          << "  " << f->callsign << ": \"Wilco, cleared " << runway << ", " << f->callsign << ".\"  (Roger)\n";
 }
 
-// [01] Full registration, [04] Normal, [05] Emergency
+// [01] full registration, [04] quick normal arrival, [05] quick emergency arrival
 CmdResult GameEngine::cmdRegisterAircraft(int mode) {
     string airline = "BlackBox", origin = "Unknown", destination = "BitLand";
     int passengers = 100, fuel = 15, priority = PR_NORMAL;
@@ -1347,152 +1145,95 @@ CmdResult GameEngine::cmdRegisterAircraft(int mode) {
         wrongCommand("callsign must be non-empty without spaces");
         return CMD_WRONG;
     }
-    if (reg_->findFlight(callsign) != nullptr) {
-        wrongCommand("callsign " + callsign + " is already registered");
-        return CMD_WRONG;
-    }
+    if (crewRegistration->findFlight(callsign) != nullptr) { wrongCommand("callsign " + callsign + " is already registered"); return CMD_WRONG; }
 
     string type = ask("Aircraft type: ");
-    if (type.empty())
-        type = "Unknown";
-    if (mode == 0) {
+    if (type.empty()) type = "Unknown";
+    if (mode == 0) {                                // the full form asks for everything
         string text;
-        text = ask("Airline: ");
-        if (!text.empty())
-            airline = text;
-        text = ask("Origin: ");
-        if (!text.empty())
-            origin = text;
-        text = ask("Destination: ");
-        if (!text.empty())
-            destination = text;
-        if (readInputInt("Passenger count: ", passengers) != 1 || passengers < 0) {
-            wrongCommand("invalid passenger count");
-            return CMD_WRONG;
-        }
-        if (readInputInt("Fuel remaining (ticks): ", fuel) != 1 || fuel < 1) {
-            wrongCommand("invalid fuel value");
-            return CMD_WRONG;
-        }
+        text = ask("Airline: ");      if (!text.empty()) airline = text;
+        text = ask("Origin: ");       if (!text.empty()) origin = text;
+        text = ask("Destination: ");  if (!text.empty()) destination = text;
+        if (readInputInt("Passenger count: ", passengers) != 1 || passengers < 0) { wrongCommand("invalid passenger count"); return CMD_WRONG; }
+        if (readInputInt("Fuel remaining (ticks): ", fuel) != 1 || fuel < 1) { wrongCommand("invalid fuel value"); return CMD_WRONG; }
     }
 
     string sectorText = ask("Current sector (name or index): ");
     int sector = resolveSector(sectorText);
-    if (sector < 0 || graph_->isRunway(sector)) {
-        wrongCommand("sector '" + sectorText + "' does not exist or is a runway");
-        return CMD_WRONG;
-    }
+    if (sector < 0 || airspaceGraph->isRunway(sector)) { wrongCommand("sector '" + sectorText + "' does not exist or is a runway"); return CMD_WRONG; }
     string runwayText = ask("Runway (e.g. 17): ");
     int runway = resolveRunway(runwayText);
-    if (runway < 0) {
-        wrongCommand("runway '" + runwayText + "' does not exist");
-        return CMD_WRONG;
-    }
+    if (runway < 0) { wrongCommand("runway '" + runwayText + "' does not exist"); return CMD_WRONG; }
 
     if (mode == 0 || mode == 2) {
         int highest = (mode == 2) ? 8 : 9;
-        int status = readInputInt(
-            "Priority (1=War 2=Hijack 3=Cyber 4=Missing 5=Fuel 6=Medical 7=Weather 8=Mech 9=Normal): ", priority);
-        if (status != 1 || priority < 1 || priority > highest || priority == PR_MISSING) {
-            wrongCommand("invalid priority level");
-            return CMD_WRONG;
-        }
+        int status = readInputInt("Priority (1=War 2=Hijack 3=Cyber 4=Missing 5=Fuel 6=Medical 7=Weather 8=Mech 9=Normal): ", priority);
+        if (status != 1 || priority < 1 || priority > highest || priority == PR_MISSING) { wrongCommand("invalid priority level"); return CMD_WRONG; }
     }
 
     Flight* f = new Flight();
-    f->callsign = callsign;
-    f->aircraftType = type;
-    f->airline = airline;
-    f->origin = origin;
-    f->destination = destination;
-    f->passengerCount = passengers;
-    f->fuelRemaining = fuel;
-    f->currentSector = graph_->getSectorName(sector);
-    f->assignedRunway = graph_->getSectorName(runway);
+    f->callsign = callsign;  f->aircraftType = type;  f->airline = airline;
+    f->origin = origin;      f->destination = destination;
+    f->passengerCount = passengers;  f->fuelRemaining = fuel;
+    f->currentSector = airspaceGraph->getSectorName(sector);
+    f->assignedRunway = airspaceGraph->getSectorName(runway);
     f->priorityLevel = priority;
-    f->arrivalTick = tick_;
-    f->emergencyStartTick = tick_;
+    f->arrivalTick = currentTick;  f->emergencyStartTick = currentTick;
     assignPilot(f);
-    if (!registerFlight(f)) {
-        wrongCommand("registry is full");
-        return CMD_WRONG;
-    }
+    if (!registerFlight(f)) { wrongCommand("registry is full"); return CMD_WRONG; }
 
-    cout << "  Registered " << callsign << " (" << type << ") in " << graph_->getSectorName(sector) << ", priority "
-         << priority << " " << priorityName(priority) << ". Added to the "
-         << (priority == PR_NORMAL ? "normal queue" : "emergency heap") << ", hash table, BST and AVL.\n";
-    history_->logCommand(tick_, "REGISTER", callsign, priorityName(priority));
+    cout << "  Registered " << callsign << " (" << type << ") in " << airspaceGraph->getSectorName(sector) << ", priority " << priority
+         << " " << priorityName(priority) << ". Added to the " << (priority == PR_NORMAL ? "normal queue" : "emergency heap")
+         << ", hash table, BST and AVL.\n";
+    commandHistory->logCommand(currentTick, "REGISTER", callsign, priorityName(priority));
     return CMD_OK;
 }
 
-// [02] Register crew
+// [02]
 CmdResult GameEngine::cmdRegisterCrew() {
     string id = ask("Employee ID: ");
-    if (id.empty() || id.find('|') != string::npos || reg_->crewIdExists(id)) {
-        wrongCommand("employee id empty or already used");
-        return CMD_WRONG;
-    }
+    if (id.empty() || id.find('|') != string::npos || crewRegistration->crewIdExists(id)) { wrongCommand("employee id empty or already used"); return CMD_WRONG; }
     string name = ask("Name: ");
-    if (name.empty() || name.find('|') != string::npos) {
-        wrongCommand("name cannot be empty");
-        return CMD_WRONG;
-    }
+    if (name.empty() || name.find('|') != string::npos) { wrongCommand("name cannot be empty"); return CMD_WRONG; }
 
     string role = ask("Role (Pilot / Co-Pilot / Cabin Crew): ");
-    if (equalsIgnoreCase(role, "pilot"))
-        role = "Pilot";
-    else if (equalsIgnoreCase(role, "co-pilot"))
-        role = "Co-Pilot";
-    else if (equalsIgnoreCase(role, "cabin crew") || equalsIgnoreCase(role, "cabin_crew"))
-        role = "Cabin Crew";
-    else {
-        wrongCommand("role must be Pilot, Co-Pilot or Cabin Crew");
-        return CMD_WRONG;
-    }
+    if (equalsIgnoreCase(role, "pilot")) role = "Pilot";
+    else if (equalsIgnoreCase(role, "co-pilot")) role = "Co-Pilot";
+    else if (equalsIgnoreCase(role, "cabin crew") || equalsIgnoreCase(role, "cabin_crew")) role = "Cabin Crew";
+    else { wrongCommand("role must be Pilot, Co-Pilot or Cabin Crew"); return CMD_WRONG; }
 
     string callsign = toUpper(ask("Assigned callsign ('-' for none): "));
-    if (callsign != "-" && reg_->findFlight(callsign) == nullptr) {
-        wrongCommand("callsign " + callsign + " is not an active flight");
-        return CMD_WRONG;
-    }
-    reg_->addCrew(id, name, role, callsign);
+    if (callsign != "-" && crewRegistration->findFlight(callsign) == nullptr) { wrongCommand("callsign " + callsign + " is not an active flight"); return CMD_WRONG; }
+    crewRegistration->addCrew(id, name, role, callsign);
     cout << "  Crew member " << name << " (" << role << ") registered.\n";
-    history_->logCommand(tick_, "REGISTER_CREW", callsign, name);
+    commandHistory->logCommand(currentTick, "REGISTER_CREW", callsign, name);
     return CMD_OK;
 }
 
-// [03] Search flight
+// [03] look a flight up through the hash table
 CmdResult GameEngine::cmdSearchFlight() {
     string callsign = toUpper(ask("Callsign to search: "));
-    Flight* f = reg_->findFlight(callsign);
-    if (!f) {
-        wrongCommand("flight " + callsign + " does not exist");
-        return CMD_WRONG;
-    }
-    cout << "  Found via hash table in " << reg_->lookupProbes(callsign)
-         << " probe(s) (AVL index agrees: " << (avl_->search(callsign) == f ? "yes" : "NO") << ").\n";
+    Flight* f = crewRegistration->findFlight(callsign);
+    if (!f) { wrongCommand("flight " + callsign + " does not exist"); return CMD_WRONG; }
+    cout << "  Found via hash table in " << crewRegistration->lookupProbes(callsign) << " probe(s) (AVL index agrees: "
+         << (flightAvl->search(callsign) == f ? "yes" : "NO") << ").\n";
     printFlightHeader();
     printFlightLine(f);
-    cout << "  Airline " << f->airline << " | " << f->origin << " -> " << f->destination << " | pax "
-         << f->passengerCount << " | pilot " << f->pilotName << (f->threatName.empty() ? "" : " | threat ")
-         << f->threatName << "\n";
-    history_->logCommand(tick_, "SEARCH", callsign);
+    cout << "  Airline " << f->airline << " | " << f->origin << " -> " << f->destination << " | pax " << f->passengerCount
+         << " | pilot " << f->pilotName << (f->threatName.empty() ? "" : " | threat ") << f->threatName << "\n";
+    commandHistory->logCommand(currentTick, "SEARCH", callsign);
     return CMD_OK;
 }
 
-// [06] Process next landing
+// [06] lands whoever is next in line (the normal queue first, then the emergency heap)
 CmdResult GameEngine::cmdProcessNext() {
-    Flight* f = dispatch_->peekNextLanding();
-    if (!f) {
-        cout << "  No pending arrivals.\n";
-        return CMD_NOCOST;
-    }
+    Flight* f = emergencyLanding->peekNextLanding();
+    if (!f) { cout << "  No pending arrivals.\n"; return CMD_NOCOST; }
 
-    // Some emergencies require a different command.
+    // some flights can't simply be landed: tell the player which command to use instead
     if (!f->resolved && f->priorityLevel <= PR_CYBER) {
         cout << "  Next in line is " << f->callsign << " (" << priorityName(f->priorityLevel)
-             << ") - it cannot be landed yet: use ["
-             << (f->priorityLevel == PR_CYBER ? "11] Counter Cyber" : "09] Intercept") << ".\n";
+             << ") - it cannot be landed yet: use [" << (f->priorityLevel == PR_CYBER ? "11] Counter Cyber" : "09] Intercept") << ".\n";
         return CMD_NOCOST;
     }
     if (!f->resolved && f->priorityLevel == PR_WEATHER) {
@@ -1500,303 +1241,228 @@ CmdResult GameEngine::cmdProcessNext() {
         return CMD_NOCOST;
     }
 
-    int runway = graph_->findSector(f->assignedRunway);
-    int source = graph_->findSector(f->currentSector);
-    Route r = (runway >= 0) ? router_->findFastestRoute(source, runway) : Route();
-    if (!r.found) {
+    int runway = airspaceGraph->findSector(f->assignedRunway);
+    int source = airspaceGraph->findSector(f->currentSector);
+    Route r = (runway >= 0) ? routeFinder->findFastestRoute(source, runway) : Route();
+    if (!r.found) {                                 // planned runway missing or unreachable: use the nearest one
         bool emergency = f->priorityLevel >= PR_FUEL && f->priorityLevel <= PR_MECHANICAL;
-        r = router_->findNearestRunway(source, emergency);
-        if (!r.found)
-            r = router_->findNearestRunway(source, false);
-        if (!r.found) {
-            cout << "  " << f->callsign << " has no reachable runway right now.\n";
-            return CMD_NOCOST;
-        }
+        r = routeFinder->findNearestRunway(source, emergency);
+        if (!r.found) r = routeFinder->findNearestRunway(source, false);
+        if (!r.found) { cout << "  " << f->callsign << " has no reachable runway right now.\n"; return CMD_NOCOST; }
         runway = r.path[r.length - 1];
     }
-    f = dispatch_->nextLanding();
+    f = emergencyLanding->nextLanding();                   // now take it out of the line for real
     cout << "  Processing next landing: " << f->callsign << " (" << priorityName(f->priorityLevel) << ")\n";
-    clearFlightCore(f, runway, nullptr); // Option 06 cannot be undone.
-    history_->logCommand(tick_, "PROCESS_NEXT", f->callsign, "to " + graph_->getSectorName(runway));
+    clearFlightCore(f, runway, nullptr);            // [06] is not undoable
+    commandHistory->logCommand(currentTick, "PROCESS_NEXT", f->callsign, "to " + airspaceGraph->getSectorName(runway));
     return CMD_OK;
 }
 
-// [07] Clear flight
+// [07] clear a flight for a runway (also ends a war threat)
 CmdResult GameEngine::cmdClearFlight() {
     string callsign = toUpper(ask("Callsign: "));
-    Flight* f = reg_->findFlight(callsign);
-    if (!f) {
-        wrongCommand("flight " + callsign + " does not exist");
-        return CMD_WRONG;
-    }
+    Flight* f = crewRegistration->findFlight(callsign);
+    if (!f) { wrongCommand("flight " + callsign + " does not exist"); return CMD_WRONG; }
     string runwayText = ask("Runway: ");
     int runway = resolveRunway(runwayText);
-    if (runway < 0) {
-        wrongCommand("runway '" + runwayText + "' does not exist");
-        return CMD_WRONG;
-    }
+    if (runway < 0) { wrongCommand("runway '" + runwayText + "' does not exist"); return CMD_WRONG; }
 
-    if (f->priorityLevel == PR_WAR && !f->resolved) { // Clearing a war aircraft resolves the threat.
-        history_->pushSnapshot(f, "CLEAR(war)");
+    if (f->priorityLevel == PR_WAR && !f->resolved) {       // clearing a war aircraft sends it out of our airspace
+        commandHistory->pushSnapshot(f, "CLEAR(war)");
         cout << "  Tally! CRO: \"" << callsign << ", you are cleared out of BitLand airspace.\" Bandit neutralised.\n";
-        settleThreat(f, rules_.gainWar);
-        history_->logCommand(tick_, "CLEAR", callsign, "war aircraft cleared");
+        settleThreat(f, gameRules.gainWar);
+        commandHistory->logCommand(currentTick, "CLEAR", callsign, "war aircraft cleared");
         return CMD_OK;
     }
-    if (f->priorityLevel == PR_HIJACK && !f->resolved) {
-        wrongCommand("clearing a hijacked aircraft escalates the emergency - use [09] Intercept");
-        return CMD_WRONG;
-    }
-    if (f->priorityLevel == PR_CYBER && !f->resolved) {
-        wrongCommand(callsign + " is under cyber attack - use [11] Counter Cyber first");
-        return CMD_WRONG;
-    }
-    if (f->priorityLevel == PR_WEATHER && !f->resolved) {
-        wrongCommand("weather diversion needs [08] Reroute");
-        return CMD_WRONG;
-    }
-    if (f->status == FS_CLEARED) {
-        wrongCommand(callsign + " is already cleared - use [08] Reroute to change runway");
-        return CMD_WRONG;
-    }
+    if (f->priorityLevel == PR_HIJACK && !f->resolved) { wrongCommand("clearing a hijacked aircraft escalates the emergency - use [09] Intercept"); return CMD_WRONG; }
+    if (f->priorityLevel == PR_CYBER && !f->resolved) { wrongCommand(callsign + " is under cyber attack - use [11] Counter Cyber first"); return CMD_WRONG; }
+    if (f->priorityLevel == PR_WEATHER && !f->resolved) { wrongCommand("weather diversion needs [08] Reroute"); return CMD_WRONG; }
+    if (f->status == FS_CLEARED) { wrongCommand(callsign + " is already cleared - use [08] Reroute to change runway"); return CMD_WRONG; }
 
-    Route r = router_->findFastestRoute(graph_->findSector(f->currentSector), runway);
-    if (!r.found) {
-        wrongCommand(callsign + " cannot reach " + graph_->getSectorName(runway) + " from " + f->currentSector);
-        return CMD_WRONG;
-    }
+    Route r = routeFinder->findFastestRoute(airspaceGraph->findSector(f->currentSector), runway);
+    if (!r.found) { wrongCommand(callsign + " cannot reach " + airspaceGraph->getSectorName(runway) + " from " + f->currentSector); return CMD_WRONG; }
     bool emergency = f->priorityLevel >= PR_FUEL && f->priorityLevel <= PR_MECHANICAL;
-    if (emergency && !graph_->isEmergencyRunway(runway))
-        cout << "  Warning: " << graph_->getSectorName(runway) << " is not emergency-capable (landing there costs -"
-             << rules_.penWrongRunway << ").\n";
+    if (emergency && !airspaceGraph->isEmergencyRunway(runway))
+        cout << "  Warning: " << airspaceGraph->getSectorName(runway) << " is not emergency-capable (landing there costs -" << gameRules.penWrongRunway << ").\n";
     clearFlightCore(f, runway, "CLEAR");
-    router_->printRoute(r);
-    history_->logCommand(tick_, "CLEAR", callsign, "to " + graph_->getSectorName(runway));
+    routeFinder->printRoute(r);
+    commandHistory->logCommand(currentTick, "CLEAR", callsign, "to " + airspaceGraph->getSectorName(runway));
     return CMD_OK;
 }
 
-// [08] Reroute flight
+// [08] send a flight to a different runway (this is how a weather diversion is solved)
 CmdResult GameEngine::cmdReroute() {
     string callsign = toUpper(ask("Callsign: "));
-    Flight* f = reg_->findFlight(callsign);
-    if (!f) {
-        wrongCommand("flight " + callsign + " does not exist");
-        return CMD_WRONG;
-    }
+    Flight* f = crewRegistration->findFlight(callsign);
+    if (!f) { wrongCommand("flight " + callsign + " does not exist"); return CMD_WRONG; }
     string runwayText = ask("Alternate runway: ");
     int runway = resolveRunway(runwayText);
-    if (runway < 0) {
-        wrongCommand("runway '" + runwayText + "' does not exist");
-        return CMD_WRONG;
-    }
+    if (runway < 0) { wrongCommand("runway '" + runwayText + "' does not exist"); return CMD_WRONG; }
     if (!f->resolved && f->priorityLevel <= PR_CYBER) {
-        wrongCommand(callsign + " has an unresolved " + string(priorityName(f->priorityLevel)) +
-                     " event - handle it with [07]/[09]/[11]");
+        wrongCommand(callsign + " has an unresolved " + string(priorityName(f->priorityLevel)) + " event - handle it with [07]/[09]/[11]");
         return CMD_WRONG;
     }
-    if (f->assignedRunway == graph_->getSectorName(runway)) {
-        wrongCommand(callsign + " is already assigned to " + f->assignedRunway);
-        return CMD_WRONG;
-    }
-    Route r = router_->findFastestRoute(graph_->findSector(f->currentSector), runway);
-    if (!r.found) {
-        wrongCommand(callsign + " cannot reach " + graph_->getSectorName(runway));
-        return CMD_WRONG;
-    }
+    if (f->assignedRunway == airspaceGraph->getSectorName(runway)) { wrongCommand(callsign + " is already assigned to " + f->assignedRunway); return CMD_WRONG; }
+    Route r = routeFinder->findFastestRoute(airspaceGraph->findSector(f->currentSector), runway);
+    if (!r.found) { wrongCommand(callsign + " cannot reach " + airspaceGraph->getSectorName(runway)); return CMD_WRONG; }
 
     bool weatherDiversion = (f->priorityLevel == PR_WEATHER && !f->resolved);
-    history_->pushSnapshot(f, "REROUTE");
-    clearFlightCore(f, runway, nullptr);
+    commandHistory->pushSnapshot(f, "REROUTE");
+    clearFlightCore(f, runway, nullptr);            // the snapshot was already saved on the line above
     if (weatherDiversion) {
         f->resolved = true;
         f->priorityLevel = PR_NORMAL;
-        f->emergencyStartTick = tick_;
-        emergenciesResolved_++;
-        history_->setTopDeltas(0, 1);
+        f->emergencyStartTick = currentTick;
+        resolvedEmergencyCount++;
+        commandHistory->setTopDeltas(0, 1);
         cout << "  Weather diversion handled.\n";
-    } else
-        history_->setTopDeltas(0, 0);
-    router_->printRoute(r);
-    history_->logCommand(tick_, "REROUTE", callsign, "to " + graph_->getSectorName(runway));
+    } else commandHistory->setTopDeltas(0, 0);
+    routeFinder->printRoute(r);
+    commandHistory->logCommand(currentTick, "REROUTE", callsign, "to " + airspaceGraph->getSectorName(runway));
     return CMD_OK;
 }
 
-// [09] Intercept
+// [09] intercept a war aircraft or a hijacked plane
 CmdResult GameEngine::cmdIntercept() {
     string callsign = toUpper(ask("Callsign: "));
-    Flight* f = reg_->findFlight(callsign);
-    if (!f) {
-        wrongCommand("flight " + callsign + " does not exist");
-        return CMD_WRONG;
-    }
+    Flight* f = crewRegistration->findFlight(callsign);
+    if (!f) { wrongCommand("flight " + callsign + " does not exist"); return CMD_WRONG; }
     if (f->resolved || (f->priorityLevel != PR_WAR && f->priorityLevel != PR_HIJACK)) {
         wrongCommand(callsign + " is not an active war/hijack target");
         return CMD_WRONG;
     }
     bool isWar = (f->priorityLevel == PR_WAR);
-    history_->pushSnapshot(f, "INTERCEPT");
-    if (isWar)
-        cout << "  Bandit " << callsign << " intercepted. Fighters engaged - WAR threat countered.\n";
-    else
-        cout << "  Intercept team dispatched. HIJACK countered on " << callsign << ".\n";
-    settleThreat(f, isWar ? rules_.gainWar : rules_.gainHijack);
-    history_->logCommand(tick_, "INTERCEPT", callsign, isWar ? "war" : "hijack");
+    commandHistory->pushSnapshot(f, "INTERCEPT");
+    if (isWar) cout << "  Bandit " << callsign << " intercepted. Fighters engaged - WAR threat countered.\n";
+    else       cout << "  Intercept team dispatched. HIJACK countered on " << callsign << ".\n";
+    settleThreat(f, isWar ? gameRules.gainWar : gameRules.gainHijack);
+    commandHistory->logCommand(currentTick, "INTERCEPT", callsign, isWar ? "war" : "hijack");
     return CMD_OK;
 }
 
-// [10] Escalate to fuel emergency
+// [10] a waiting routine flight declares low fuel so it jumps the queue (our own definition, see README)
 CmdResult GameEngine::cmdEscalate() {
     string callsign = toUpper(ask("Callsign: "));
-    Flight* f = reg_->findFlight(callsign);
-    if (!f) {
-        wrongCommand("flight " + callsign + " does not exist");
-        return CMD_WRONG;
-    }
-    if (f->priorityLevel != PR_NORMAL || f->status != FS_HOLDING) {
-        wrongCommand("only a waiting NORMAL arrival can be escalated");
-        return CMD_WRONG;
-    }
-    history_->pushSnapshot(f, "ESCALATE");
-    dispatch_->removeFlight(f);
+    Flight* f = crewRegistration->findFlight(callsign);
+    if (!f) { wrongCommand("flight " + callsign + " does not exist"); return CMD_WRONG; }
+    if (f->priorityLevel != PR_NORMAL || f->status != FS_HOLDING) { wrongCommand("only a waiting NORMAL arrival can be escalated"); return CMD_WRONG; }
+    commandHistory->pushSnapshot(f, "ESCALATE");
+    emergencyLanding->removeFlight(f);
     f->priorityLevel = PR_FUEL;
-    f->emergencyStartTick = tick_;
+    f->emergencyStartTick = currentTick;
     dispatchInsert(f);
-    history_->setTopDeltas(0, 0);
-    cout << "  " << callsign << " escalated to FUEL priority (window " << rules_.fuelWindow
-         << " ticks) and moved to the emergency heap.\n";
-    history_->logCommand(tick_, "ESCALATE", callsign, "NORMAL -> FUEL");
+    commandHistory->setTopDeltas(0, 0);
+    cout << "  " << callsign << " escalated to FUEL priority (window " << gameRules.fuelWindow << " ticks) and moved to the emergency heap.\n";
+    commandHistory->logCommand(currentTick, "ESCALATE", callsign, "NORMAL -> FUEL");
     return CMD_OK;
 }
 
-// [11] Counter cyber attack
+// [11] stop a cyber attack
 CmdResult GameEngine::cmdCounterCyber() {
     string callsign = toUpper(ask("Callsign under cyber attack: "));
-    Flight* f = reg_->findFlight(callsign);
-    if (!f) {
-        wrongCommand("flight " + callsign + " does not exist");
-        return CMD_WRONG;
-    }
-    if (f->priorityLevel != PR_CYBER || f->resolved) {
-        wrongCommand(callsign + " is not under an active cyber attack");
-        return CMD_WRONG;
-    }
-    history_->pushSnapshot(f, "COUNTER_CYBER");
+    Flight* f = crewRegistration->findFlight(callsign);
+    if (!f) { wrongCommand("flight " + callsign + " does not exist"); return CMD_WRONG; }
+    if (f->priorityLevel != PR_CYBER || f->resolved) { wrongCommand(callsign + " is not under an active cyber attack"); return CMD_WRONG; }
+    commandHistory->pushSnapshot(f, "COUNTER_CYBER");
     cout << "  Cyber team engaged. Attack by " << f->threatName << " COUNTERED.\n";
-    settleThreat(f, rules_.gainCyber);
-    recomputeCyberEffects();
-    history_->logCommand(tick_, "COUNTER_CYBER", callsign, "network restored");
+    settleThreat(f, gameRules.gainCyber);
+    recomputeCyberEffects();                        // corridors and tower come back
+    commandHistory->logCommand(currentTick, "COUNTER_CYBER", callsign, "network restored");
     return CMD_OK;
 }
 
-// [12] Undo
+// [12] take back the last command from 07-11
 CmdResult GameEngine::cmdUndo() {
     Snapshot top;
-    if (!history_->peekSnapshot(top)) {
-        wrongCommand("nothing to undo");
-        return CMD_WRONG;
-    }
-    Flight* f = reg_->findFlight(top.callsign);
-    if (f)
-        dispatch_->removeFlight(f); // Remove from dispatch before restoring priority.
+    if (!commandHistory->peekSnapshot(top)) { wrongCommand("nothing to undo"); return CMD_WRONG; }
+    Flight* f = crewRegistration->findFlight(top.callsign);
+    if (f) emergencyLanding->removeFlight(f);              // take it out of the queue/heap before its priority changes back
     Snapshot restored;
-    if (!history_->undo(*reg_, restored)) {
+    if (!commandHistory->undo(*crewRegistration, restored)) {
         cout << "  " << top.callsign << " is no longer active - the " << top.actionName << " snapshot was discarded.\n";
-        history_->logCommand(tick_, "UNDO", top.callsign, "flight gone");
+        commandHistory->logCommand(currentTick, "UNDO", top.callsign, "flight gone");
         return CMD_OK;
     }
-    f = reg_->findFlight(restored.callsign);
-    dispatchInsert(f);
+    f = crewRegistration->findFlight(restored.callsign);
+    dispatchInsert(f);                              // it is waiting again, so it goes back in the line
     adjustCred(-restored.credDelta);
-    emergenciesResolved_ -= restored.resolvedDelta;
-    if (emergenciesResolved_ < 0)
-        emergenciesResolved_ = 0;
+    resolvedEmergencyCount -= restored.resolvedDelta;
+    if (resolvedEmergencyCount < 0) resolvedEmergencyCount = 0;
     recomputeCyberEffects();
     cout << "  UNDO: " << restored.actionName << " on " << restored.callsign << " reverted.\n";
-    history_->logCommand(tick_, "UNDO", restored.callsign, "reverted " + restored.actionName);
+    commandHistory->logCommand(currentTick, "UNDO", restored.callsign, "reverted " + restored.actionName);
     return CMD_OK;
 }
 
-// [16] Display airspace
+// [16]
 void GameEngine::cmdDisplayAirspace() const {
-    graph_->displayAdjacencyList();
-    graph_->displayAdjacencyMatrix();
+    airspaceGraph->displayAdjacencyList();
+    airspaceGraph->displayAdjacencyMatrix();
     cout << "Network rule check (manual section 4.3.1):\n";
-    graph_->validateNetwork(true);
+    airspaceGraph->validateNetwork(true);
 }
 
-// [17] BFS
+// [17]
 CmdResult GameEngine::cmdBfs() {
     string text = ask("Source sector (blank = Control Tower): ");
-    int source = text.empty() ? graph_->findSector("Control Tower") : resolveSector(text);
-    if (source < 0) {
-        wrongCommand("sector '" + text + "' does not exist");
-        return CMD_WRONG;
-    }
-    cout << "  BFS radar sweep from " << graph_->getSectorName(source) << ":\n";
-    radar_->bfsFrom(source, true);
+    int source = text.empty() ? airspaceGraph->findSector("Control Tower") : resolveSector(text);
+    if (source < 0) { wrongCommand("sector '" + text + "' does not exist"); return CMD_WRONG; }
+    cout << "  BFS radar sweep from " << airspaceGraph->getSectorName(source) << ":\n";
+    radarSweep->bfsFrom(source, true);
     cout << "  Sectors within 2 hops of the Control Tower:\n";
-    if (radar_->sectorsWithinHops(graph_->findSector("Control Tower"), 2, true) == 0)
-        cout << "    (none)\n";
-    history_->logCommand(tick_, "BFS", "", graph_->getSectorName(source));
+    if (radarSweep->sectorsWithinHops(airspaceGraph->findSector("Control Tower"), 2, true) == 0) cout << "    (none)\n";
+    commandHistory->logCommand(currentTick, "BFS", "", airspaceGraph->getSectorName(source));
     return CMD_OK;
 }
 
-// [18] DFS
+// [18]
 CmdResult GameEngine::cmdDfs() {
     string text = ask("Source sector (blank = Alpha Tree): ");
-    int source = text.empty() ? graph_->findSector("Alpha Tree") : resolveSector(text);
-    if (source < 0) {
-        wrongCommand("sector '" + text + "' does not exist");
-        return CMD_WRONG;
-    }
-    cout << "  DFS sector traversal from " << graph_->getSectorName(source) << ":\n";
-    radar_->dfsFrom(source);
-    int alpha = graph_->findSector("Alpha Tree"), runway17 = graph_->findSector("Runway 17");
-    int zone = graph_->findSector("Restricted Zone");
+    int source = text.empty() ? airspaceGraph->findSector("Alpha Tree") : resolveSector(text);
+    if (source < 0) { wrongCommand("sector '" + text + "' does not exist"); return CMD_WRONG; }
+    cout << "  DFS sector traversal from " << airspaceGraph->getSectorName(source) << ":\n";
+    radarSweep->dfsFrom(source);
+    int alpha = airspaceGraph->findSector("Alpha Tree"), runway17 = airspaceGraph->findSector("Runway 17");
+    int zone = airspaceGraph->findSector("Restricted Zone");
     if (alpha >= 0 && runway17 >= 0)
-        cout << "  Runway 17 reachable from Alpha Tree: " << (radar_->isReachableDFS(alpha, runway17) ? "YES" : "NO")
-             << "\n";
-    for (MissingFlight* m = missingHead_; m != nullptr; m = m->next)
+        cout << "  Runway 17 reachable from Alpha Tree: " << (radarSweep->isReachableDFS(alpha, runway17) ? "YES" : "NO") << "\n";
+    for (MissingFlight* m = missingFlightHead; m != nullptr; m = m->next)
         if (!m->located && zone >= 0)
             cout << "  Path " << m->name << " (" << m->lastKnownSector << ") -> Restricted Zone: "
-                 << (radar_->isReachableDFS(graph_->findSector(m->lastKnownSector), zone) ? "YES" : "NO") << "\n";
-    history_->logCommand(tick_, "DFS", "", graph_->getSectorName(source));
+                 << (radarSweep->isReachableDFS(airspaceGraph->findSector(m->lastKnownSector), zone) ? "YES" : "NO") << "\n";
+    commandHistory->logCommand(currentTick, "DFS", "", airspaceGraph->getSectorName(source));
     return CMD_OK;
 }
 
-// [19] Search missing flight
+// [19] search for a missing flight (needs enough credibility, see Table 6)
 CmdResult GameEngine::cmdMissingSearch() {
     string name = ask("Missing flight name: ");
     MissingFlight* m = findMissing(name);
-    if (!m || m->located) {
-        wrongCommand("no unresolved missing flight called '" + name + "'");
-        return CMD_WRONG;
-    }
-    if (credibility_ < m->credThreshold) {
-        wrongCommand("credibility " + to_string(credibility_) + " is below the " + to_string(m->credThreshold) +
+    if (!m || m->located) { wrongCommand("no unresolved missing flight called '" + name + "'"); return CMD_WRONG; }
+    if (credibilityScore < m->credThreshold) {
+        wrongCommand("credibility " + to_string(credibilityScore) + " is below the " + to_string(m->credThreshold) +
                      " required to search for " + m->name);
         return CMD_WRONG;
     }
-    int sector = graph_->findSector(m->lastKnownSector);
+    int sector = airspaceGraph->findSector(m->lastKnownSector);
     cout << "  BFS search from Control Tower to " << m->lastKnownSector << ":\n";
-    if (!radar_->searchMissingFlight(sector)) {
-        cout << "  " << m->name
-             << " NOT located (no open corridor path). Restore the network and try again before the window closes.\n";
-        history_->logCommand(tick_, "SEARCH_MISSING", m->name, "failed");
+    if (!radarSweep->searchMissingFlight(sector)) {
+        cout << "  " << m->name << " NOT located (no open corridor path). Restore the network and try again before the window closes.\n";
+        commandHistory->logCommand(currentTick, "SEARCH_MISSING", m->name, "failed");
         return CMD_OK;
     }
     m->located = true;
-    int before = credibility_;
-    adjustCred(rules_.gainMissing);
-    emergenciesResolved_++;
-    cout << "  " << m->name << " LOCATED in " << m->lastKnownSector << ". Credibility +" << (credibility_ - before)
-         << " -> " << credibility_ << "\n";
-    history_->logCommand(tick_, "SEARCH_MISSING", m->name, "located");
+    int before = credibilityScore;
+    adjustCred(gameRules.gainMissing);
+    resolvedEmergencyCount++;
+    cout << "  " << m->name << " LOCATED in " << m->lastKnownSector << ". Credibility +" << (credibilityScore - before)
+         << " -> " << credibilityScore << "\n";
+    commandHistory->logCommand(currentTick, "SEARCH_MISSING", m->name, "located");
 
-    // A missing flight found in the Restricted Zone triggers a hijack event.
-    if (graph_->getSectorKind(sector) == SK_RESTRICTED && reg_->findFlight(toUpper(m->name)) == nullptr) {
-        cout << "  *** HIJACK-STYLE ALARM *** " << m->name
-             << " is inside the Restricted Zone! Intercept with [09] within " << rules_.hijackWindow << " ticks.\n";
+    // found inside the Restricted Zone: that sets off a hijack-style alarm, so a hijack flight appears
+    if (airspaceGraph->getSectorKind(sector) == SK_RESTRICTED && crewRegistration->findFlight(toUpper(m->name)) == nullptr) {
+        cout << "  *** HIJACK-STYLE ALARM *** " << m->name << " is inside the Restricted Zone! Intercept with [09] within "
+             << gameRules.hijackWindow << " ticks.\n";
         Flight* f = new Flight();
         f->callsign = toUpper(m->name);
         f->aircraftType = "Unknown";
@@ -1806,97 +1472,88 @@ CmdResult GameEngine::cmdMissingSearch() {
         f->fuelRemaining = 20;
         f->currentSector = m->lastKnownSector;
         f->priorityLevel = PR_HIJACK;
-        f->arrivalTick = tick_;
-        f->emergencyStartTick = tick_;
+        f->arrivalTick = currentTick;
+        f->emergencyStartTick = currentTick;
         f->threatName = "Unknown (hijack-style alarm)";
-        Route nearest = router_->findNearestRunway(sector, true);
-        if (nearest.found)
-            f->assignedRunway = graph_->getSectorName(nearest.path[nearest.length - 1]);
+        Route nearest = routeFinder->findNearestRunway(sector, true);
+        if (nearest.found) f->assignedRunway = airspaceGraph->getSectorName(nearest.path[nearest.length - 1]);
         assignPilot(f);
         registerFlight(f);
     }
     return CMD_OK;
 }
 
-// [20] Dijkstra
+// [20] fastest route (Dijkstra) from a sector or a flight to a runway
 CmdResult GameEngine::cmdFastestRoute() {
     string text = ask("Source sector or callsign: ");
-    Flight* f = reg_->findFlight(toUpper(text));
-    int source = f ? graph_->findSector(f->currentSector) : resolveSector(text);
-    if (source < 0) {
-        wrongCommand("'" + text + "' is neither a sector nor an active callsign");
-        return CMD_WRONG;
-    }
+    Flight* f = crewRegistration->findFlight(toUpper(text));
+    int source = f ? airspaceGraph->findSector(f->currentSector) : resolveSector(text);
+    if (source < 0) { wrongCommand("'" + text + "' is neither a sector nor an active callsign"); return CMD_WRONG; }
 
     string runwayText = ask("Destination runway (blank = nearest emergency runway): ");
     Route r;
-    if (runwayText.empty())
-        r = router_->findNearestRunway(source, true);
+    if (runwayText.empty()) r = routeFinder->findNearestRunway(source, true);
     else {
         int runway = resolveRunway(runwayText);
-        if (runway < 0) {
-            wrongCommand("runway '" + runwayText + "' does not exist");
-            return CMD_WRONG;
-        }
-        r = router_->findFastestRoute(source, runway);
+        if (runway < 0) { wrongCommand("runway '" + runwayText + "' does not exist"); return CMD_WRONG; }
+        r = routeFinder->findFastestRoute(source, runway);
     }
-    cout << "  Fastest route from " << graph_->getSectorName(source) << ":\n";
-    router_->printRoute(r);
-    router_->printDijkstraTable(source);
-    history_->logCommand(tick_, "DIJKSTRA", f ? f->callsign : string(""), graph_->getSectorName(source));
+    cout << "  Fastest route from " << airspaceGraph->getSectorName(source) << ":\n";
+    routeFinder->printRoute(r);
+    routeFinder->printDijkstraTable(source);
+    commandHistory->logCommand(currentTick, "DIJKSTRA", f ? f->callsign : string(""), airspaceGraph->getSectorName(source));
     return CMD_OK;
 }
 
-// [21] Kruskal MST
+// [21] minimum radar coverage (Kruskal)
 CmdResult GameEngine::cmdMst() {
-    bool connected = mst_->computeMST();
+    bool connected = radarMst->computeMST();
     cout << "  Minimum radar coverage (Kruskal):\n";
-    mst_->displayMST();
+    radarMst->displayMST();
     if (connected) {
         cout << "  Minimality check:\n";
-        mst_->verifyConnectivity();
+        radarMst->verifyConnectivity();
     }
-    history_->logCommand(tick_, "MST", "", "cost " + to_string(mst_->getTotalCost()));
+    commandHistory->logCommand(currentTick, "MST", "", "cost " + to_string(radarMst->getTotalCost()));
     return CMD_OK;
 }
 
-// [22] Compare BST and AVL
+// [22]
 void GameEngine::cmdCompareTrees() const {
-    cout << "Live indexes: " << bst_->size() << " flights | BST height " << bst_->height() << " | AVL height "
-         << avl_->height() << "\n";
-    avl_->displayRotationStats();
+    cout << "Live indexes: " << flightBst->size() << " flights | BST height " << flightBst->height()
+         << " | AVL height " << flightAvl->height() << "\n";
+    flightAvl->displayRotationStats();
     cout << "\nDemo with 15 alphabetical callsigns:\n";
     runHeightComparisonDemo(pathFor("avl_demo.txt"));
 }
 
-// Module 11 - File Persistence (Leaderboard)
+// ===========================================================================
+// MODULE 11 (Student 3) - File Persistence (LeaderBoard)
+// Bad lines in the input files are skipped with a warning instead of crashing the game.
+// ===========================================================================
 
 static void warnLine(const string& file, int lineNo, const char* why) {
     cout << "  [warning] " << file << " line " << lineNo << " skipped: " << why << "\n";
 }
 
+// Counts the lines that hold data (not empty, not a '#' comment) - used to size the arrays
 int LeaderBoard::countDataLines(const string& filename) {
     ifstream in(filename.c_str());
-    if (!in.good())
-        return -1;
+    if (!in.good()) return -1;
     int count = 0;
     string line;
     while (readLine(in, line)) {
         line = trim(line);
-        if (!line.empty() && line[0] != '#')
-            count++;
+        if (!line.empty() && line[0] != '#') count++;
     }
     return count;
 }
 
-// flights.txt
+// ---- flights.txt ---------------------------------------------------------------
 int LeaderBoard::loadFlights(const string& filename, Flight**& outFlights) {
     outFlights = nullptr;
     int capacity = countDataLines(filename);
-    if (capacity < 0) {
-        cout << "  [warning] cannot open " << filename << " - starting with no initial flights.\n";
-        return -1;
-    }
+    if (capacity < 0) { cout << "  [warning] cannot open " << filename << " - starting with no initial flights.\n"; return -1; }
     outFlights = new Flight*[capacity > 0 ? capacity : 1];
     ifstream in(filename.c_str());
     string line, f[11];
@@ -1904,118 +1561,72 @@ int LeaderBoard::loadFlights(const string& filename, Flight**& outFlights) {
     while (readLine(in, line)) {
         lineNo++;
         line = trim(line);
-        if (line.empty() || line[0] == '#')
-            continue;
-        if (splitLine(line, '|', f, 11) != 11) {
-            warnLine(filename, lineNo, "expected 11 fields");
-            continue;
-        }
+        if (line.empty() || line[0] == '#') continue;
+        if (splitLine(line, '|', f, 11) != 11) { warnLine(filename, lineNo, "expected 11 fields"); continue; }
         int pax, fuel, priority, arrival;
-        if (!toInt(f[5], pax) || !toInt(f[6], fuel) || !toInt(f[9], priority) || !toInt(f[10], arrival) || pax < 0 ||
-            fuel < 1 || priority < 1 || priority > 9 || arrival < 0) {
-            warnLine(filename, lineNo, "bad number");
-            continue;
-        }
-        if (f[0].empty()) {
-            warnLine(filename, lineNo, "empty callsign");
-            continue;
-        }
+        if (!toInt(f[5], pax) || !toInt(f[6], fuel) || !toInt(f[9], priority) || !toInt(f[10], arrival) ||
+            pax < 0 || fuel < 1 || priority < 1 || priority > 9 || arrival < 0) { warnLine(filename, lineNo, "bad number"); continue; }
+        if (f[0].empty()) { warnLine(filename, lineNo, "empty callsign"); continue; }
         Flight* fl = new Flight();
-        fl->callsign = toUpper(f[0]);
-        fl->aircraftType = f[1];
-        fl->airline = f[2];
-        fl->origin = f[3];
-        fl->destination = f[4];
-        fl->passengerCount = pax;
-        fl->fuelRemaining = fuel;
-        fl->currentSector = f[7];
-        fl->assignedRunway = f[8];
-        fl->priorityLevel = priority;
-        fl->arrivalTick = arrival;
+        fl->callsign = toUpper(f[0]);  fl->aircraftType = f[1];  fl->airline = f[2];
+        fl->origin = f[3];  fl->destination = f[4];  fl->passengerCount = pax;  fl->fuelRemaining = fuel;
+        fl->currentSector = f[7];  fl->assignedRunway = f[8];  fl->priorityLevel = priority;  fl->arrivalTick = arrival;
         outFlights[count++] = fl;
     }
     return count;
 }
 
-// crew.txt
+// ---- crew.txt ------------------------------------------------------------------
 int LeaderBoard::loadCrew(const string& filename, Registration& reg) {
     ifstream in(filename.c_str());
-    if (!in.good()) {
-        cout << "  [warning] cannot open " << filename << " - no crew loaded.\n";
-        return -1;
-    }
+    if (!in.good()) { cout << "  [warning] cannot open " << filename << " - no crew loaded.\n"; return -1; }
     string line, f[4];
     int count = 0, lineNo = 0;
     while (readLine(in, line)) {
         lineNo++;
         line = trim(line);
-        if (line.empty() || line[0] == '#')
-            continue;
-        if (splitLine(line, '|', f, 4) != 4 || f[0].empty() || f[1].empty()) {
-            warnLine(filename, lineNo, "expected 4 fields");
-            continue;
-        }
-        if (reg.crewIdExists(f[0])) {
-            warnLine(filename, lineNo, "duplicate employee id");
-            continue;
-        }
+        if (line.empty() || line[0] == '#') continue;
+        if (splitLine(line, '|', f, 4) != 4 || f[0].empty() || f[1].empty()) { warnLine(filename, lineNo, "expected 4 fields"); continue; }
+        if (reg.crewIdExists(f[0])) { warnLine(filename, lineNo, "duplicate employee id"); continue; }
         reg.addCrew(f[0], f[1], f[2], f[3]);
         count++;
     }
     return count;
 }
 
-// airspace.txt
+// ---- airspace.txt --------------------------------------------------------------
 bool LeaderBoard::loadAirspace(const string& filename, SpaceGraph& graph) {
     ifstream in(filename.c_str());
-    if (!in.good()) {
-        cout << "  [warning] cannot open " << filename << ".\n";
-        return false;
-    }
+    if (!in.good()) { cout << "  [warning] cannot open " << filename << ".\n"; return false; }
     string line, f[4];
     int lineNo = 0, vertices = 0, edges = 0;
     while (readLine(in, line)) {
         lineNo++;
         line = trim(line);
-        if (line.empty() || line[0] == '#')
-            continue;
+        if (line.empty() || line[0] == '#') continue;
         int parts = splitLine(line, '|', f, 4);
-        if (f[0] == "V" && parts >= 3) { // V|name|kind
+        if (f[0] == "V" && parts >= 3) {                    // V|name|kind
             int kind = -1;
-            if (f[2] == "SECTOR")
-                kind = SK_SECTOR;
-            else if (f[2] == "RUNWAY")
-                kind = SK_RUNWAY;
-            else if (f[2] == "EMERGENCY_RUNWAY")
-                kind = SK_EMERGENCY_RUNWAY;
-            else if (f[2] == "RESTRICTED")
-                kind = SK_RESTRICTED;
-            if (kind == -1 || graph.addSector(f[1], kind) == -1) {
-                warnLine(filename, lineNo, "bad vertex");
-                continue;
-            }
+            if (f[2] == "SECTOR") kind = SK_SECTOR;
+            else if (f[2] == "RUNWAY") kind = SK_RUNWAY;
+            else if (f[2] == "EMERGENCY_RUNWAY") kind = SK_EMERGENCY_RUNWAY;
+            else if (f[2] == "RESTRICTED") kind = SK_RESTRICTED;
+            if (kind == -1 || graph.addSector(f[1], kind) == -1) { warnLine(filename, lineNo, "bad vertex"); continue; }
             vertices++;
-        } else if (f[0] == "E" && parts == 4) { // E|from|to|ticks
+        } else if (f[0] == "E" && parts == 4) {             // E|from|to|ticks
             int weight;
-            if (!toInt(f[3], weight) || weight <= 0 || !graph.addCorridor(f[1], f[2], weight)) {
-                warnLine(filename, lineNo, "bad corridor");
-                continue;
-            }
+            if (!toInt(f[3], weight) || weight <= 0 || !graph.addCorridor(f[1], f[2], weight)) { warnLine(filename, lineNo, "bad corridor"); continue; }
             edges++;
-        } else
-            warnLine(filename, lineNo, "unknown record");
+        } else warnLine(filename, lineNo, "unknown record");
     }
     return vertices > 0 && edges > 0;
 }
 
-// scenario.txt
+// ---- scenario.txt --------------------------------------------------------------
 int LeaderBoard::loadScenario(const string& filename, ScenarioEvent*& outEvents) {
     outEvents = nullptr;
     int capacity = countDataLines(filename);
-    if (capacity < 0) {
-        cout << "  [warning] cannot open " << filename << " - no scheduled events.\n";
-        return -1;
-    }
+    if (capacity < 0) { cout << "  [warning] cannot open " << filename << " - no scheduled events.\n"; return -1; }
     outEvents = new ScenarioEvent[capacity > 0 ? capacity : 1];
     ifstream in(filename.c_str());
     string line, f[11];
@@ -2023,91 +1634,53 @@ int LeaderBoard::loadScenario(const string& filename, ScenarioEvent*& outEvents)
     while (readLine(in, line)) {
         lineNo++;
         line = trim(line);
-        if (line.empty() || line[0] == '#')
-            continue;
+        if (line.empty() || line[0] == '#') continue;
         int parts = splitLine(line, '|', f, 11);
         ScenarioEvent& e = outEvents[count];
-        if (f[0] == "E" && parts == 11) {
+        if (f[0] == "E" && parts == 11) {                   // a normal event or emergency
             int tick, pax, fuel;
-            if (!toInt(f[1], tick) || !toInt(f[6], pax) || !toInt(f[7], fuel) || tick < 1 || fuel < 1) {
-                warnLine(filename, lineNo, "bad number");
-                continue;
-            }
-            e.tick = tick;
-            e.type = toUpper(f[2]);
-            e.callsign = toUpper(f[3]);
-            e.aircraftType = f[4];
-            e.airline = f[5];
-            e.passengers = pax;
-            e.fuel = fuel;
-            e.sector = f[8];
-            e.runway = f[9];
-            e.threat = f[10];
+            if (!toInt(f[1], tick) || !toInt(f[6], pax) || !toInt(f[7], fuel) || tick < 1 || fuel < 1) { warnLine(filename, lineNo, "bad number"); continue; }
+            e.tick = tick;  e.type = toUpper(f[2]);  e.callsign = toUpper(f[3]);  e.aircraftType = f[4];  e.airline = f[5];
+            e.passengers = pax;  e.fuel = fuel;  e.sector = f[8];  e.runway = f[9];  e.threat = f[10];
             bool knownType = e.type == "NORMAL" || e.type == "FUEL" || e.type == "MEDICAL" || e.type == "WEATHER" ||
                              e.type == "MECHANICAL" || e.type == "HIJACK" || e.type == "CYBER" || e.type == "WAR";
-            if (!knownType) {
-                warnLine(filename, lineNo, "unknown event type");
-                continue;
-            }
+            if (!knownType) { warnLine(filename, lineNo, "unknown event type"); continue; }
             count++;
-        } else if (f[0] == "M" && parts == 6) {
+        } else if (f[0] == "M" && parts == 6) {             // a missing flight
             int tick, window, threshold;
-            if (!toInt(f[1], tick) || !toInt(f[4], window) || !toInt(f[5], threshold) || tick < 1 || window < 1) {
-                warnLine(filename, lineNo, "bad number");
-                continue;
-            }
-            e.tick = tick;
-            e.type = "MISSING";
-            e.callsign = toUpper(f[2]);
-            e.sector = f[3];
-            e.fuel = window;
-            e.passengers = threshold; // Missing events reuse fuel and passenger fields.
+            if (!toInt(f[1], tick) || !toInt(f[4], window) || !toInt(f[5], threshold) || tick < 1 || window < 1) { warnLine(filename, lineNo, "bad number"); continue; }
+            e.tick = tick;  e.type = "MISSING";  e.callsign = toUpper(f[2]);  e.sector = f[3];
+            e.fuel = window;  e.passengers = threshold;     // MISSING reuses these two fields
             count++;
-        } else
-            warnLine(filename, lineNo, "unknown record");
+        } else warnLine(filename, lineNo, "unknown record");
     }
     return count;
 }
 
-// rules.txt
+// ---- rules.txt -----------------------------------------------------------------
 
+// Sets one rule if the name is known and the value is in a sensible range
 static bool applyRule(Rules& r, const string& key, int value) {
-    struct Item {
-        const char* name;
-        int* target;
-        int low;
-        int high;
+    struct Item { const char* name; int* target; int low; int high; };
+    Item items[] = {
+        {"MAX_TICKS", &r.maxTicks, 1, 500},            {"START_CRED", &r.startCred, 1, 200},
+        {"MAX_CRED", &r.maxCred, 1, 1000},             {"ACTIONS_PER_TURN", &r.actionsPerTurn, 1, 5},
+        {"WAR_WINDOW", &r.warWindow, 1, 30},           {"HIJACK_WINDOW", &r.hijackWindow, 1, 30},
+        {"CYBER_CORRIDOR_TICKS", &r.cyberCorridorTicks, 1, 30}, {"CYBER_TOWER_TICKS", &r.cyberTowerTicks, 1, 30},
+        {"FUEL_WINDOW", &r.fuelWindow, 1, 30},         {"MEDICAL_WINDOW", &r.medicalWindow, 1, 30},
+        {"WEATHER_WINDOW", &r.weatherWindow, 1, 30},   {"MECHANICAL_WINDOW", &r.mechanicalWindow, 1, 30},
+        {"NORMAL_WINDOW", &r.normalWindow, 1, 60},
+        {"GAIN_LANDING", &r.gainLanding, 0, 100},      {"GAIN_HIJACK", &r.gainHijack, 0, 100},
+        {"GAIN_CYBER", &r.gainCyber, 0, 100},          {"GAIN_WAR", &r.gainWar, 0, 100},
+        {"GAIN_MISSING", &r.gainMissing, 0, 100},      {"PEN_WRONG", &r.penWrong, 0, 100},
+        {"PEN_FAIL_HIJACK", &r.penFailHijack, 0, 200}, {"PEN_FAIL_CYBER", &r.penFailCyber, 0, 200},
+        {"PEN_CRASH", &r.penCrash, 0, 200},            {"PEN_WRONG_RUNWAY", &r.penWrongRunway, 0, 100},
+        {"PEN_MEDICAL", &r.penMedical, 0, 200},        {"PEN_TOWER_EXTRA", &r.penTowerExtra, 0, 100},
+        {"CYBER_TOWER_FATAL", &r.cyberTowerFatal, 0, 1}
     };
-    Item items[] = {{"MAX_TICKS", &r.maxTicks, 1, 500},
-                    {"START_CRED", &r.startCred, 1, 200},
-                    {"MAX_CRED", &r.maxCred, 1, 1000},
-                    {"ACTIONS_PER_TURN", &r.actionsPerTurn, 1, 5},
-                    {"WAR_WINDOW", &r.warWindow, 1, 30},
-                    {"HIJACK_WINDOW", &r.hijackWindow, 1, 30},
-                    {"CYBER_CORRIDOR_TICKS", &r.cyberCorridorTicks, 1, 30},
-                    {"CYBER_TOWER_TICKS", &r.cyberTowerTicks, 1, 30},
-                    {"FUEL_WINDOW", &r.fuelWindow, 1, 30},
-                    {"MEDICAL_WINDOW", &r.medicalWindow, 1, 30},
-                    {"WEATHER_WINDOW", &r.weatherWindow, 1, 30},
-                    {"MECHANICAL_WINDOW", &r.mechanicalWindow, 1, 30},
-                    {"NORMAL_WINDOW", &r.normalWindow, 1, 60},
-                    {"GAIN_LANDING", &r.gainLanding, 0, 100},
-                    {"GAIN_HIJACK", &r.gainHijack, 0, 100},
-                    {"GAIN_CYBER", &r.gainCyber, 0, 100},
-                    {"GAIN_WAR", &r.gainWar, 0, 100},
-                    {"GAIN_MISSING", &r.gainMissing, 0, 100},
-                    {"PEN_WRONG", &r.penWrong, 0, 100},
-                    {"PEN_FAIL_HIJACK", &r.penFailHijack, 0, 200},
-                    {"PEN_FAIL_CYBER", &r.penFailCyber, 0, 200},
-                    {"PEN_CRASH", &r.penCrash, 0, 200},
-                    {"PEN_WRONG_RUNWAY", &r.penWrongRunway, 0, 100},
-                    {"PEN_MEDICAL", &r.penMedical, 0, 200},
-                    {"PEN_TOWER_EXTRA", &r.penTowerExtra, 0, 100},
-                    {"CYBER_TOWER_FATAL", &r.cyberTowerFatal, 0, 1}};
     for (unsigned i = 0; i < sizeof(items) / sizeof(items[0]); i++)
         if (key == items[i].name) {
-            if (value < items[i].low || value > items[i].high)
-                return false;
+            if (value < items[i].low || value > items[i].high) return false;
             *items[i].target = value;
             return true;
         }
@@ -2116,11 +1689,8 @@ static bool applyRule(Rules& r, const string& key, int value) {
 
 bool LeaderBoard::loadRules(const string& filename, Rules& rules) {
     ifstream in(filename.c_str());
-    if (!in.good()) {
-        cout << "  [warning] cannot open " << filename << " - using default rules.\n";
-        return false;
-    }
-    Rules fresh;
+    if (!in.good()) { cout << "  [warning] cannot open " << filename << " - using default rules.\n"; return false; }
+    Rules fresh;                                   // start from the defaults and overwrite what the file says
     fresh.winCount = 0;
     fresh.loseCount = 0;
     string line;
@@ -2128,104 +1698,71 @@ bool LeaderBoard::loadRules(const string& filename, Rules& rules) {
     while (readLine(in, line)) {
         lineNo++;
         line = trim(line);
-        if (line.empty() || line[0] == '#')
-            continue;
+        if (line.empty() || line[0] == '#') continue;
         size_t equals = line.find('=');
-        if (equals == string::npos || equals == 0) {
-            warnLine(filename, lineNo, "expected KEY=VALUE");
-            continue;
-        }
+        if (equals == string::npos || equals == 0) { warnLine(filename, lineNo, "expected KEY=VALUE"); continue; }
         string key = toUpper(trim(line.substr(0, equals)));
         string value = trim(line.substr(equals + 1));
-        if (key == "WIN") {
-            if (fresh.winCount < 4) {
-                fresh.winText[fresh.winCount++] = value;
-                goodLines++;
-            }
-            continue;
-        }
-        if (key == "LOSE") {
-            if (fresh.loseCount < 8) {
-                fresh.loseText[fresh.loseCount++] = value;
-                goodLines++;
-            }
-            continue;
-        }
+        if (key == "WIN")  { if (fresh.winCount < 4)  { fresh.winText[fresh.winCount++] = value;   goodLines++; } continue; }
+        if (key == "LOSE") { if (fresh.loseCount < 8) { fresh.loseText[fresh.loseCount++] = value; goodLines++; } continue; }
         int number;
-        if (!toInt(value, number) || !applyRule(fresh, key, number)) {
-            warnLine(filename, lineNo, "unknown key or invalid value");
-            continue;
-        }
+        if (!toInt(value, number) || !applyRule(fresh, key, number)) { warnLine(filename, lineNo, "unknown key or invalid value"); continue; }
         goodLines++;
     }
-    if (goodLines == 0) {
-        cout << "  [warning] " << filename << " is empty/corrupt - using default rules.\n";
-        return false;
-    }
+    if (goodLines == 0) { cout << "  [warning] " << filename << " is empty/corrupt - using default rules.\n"; return false; }
 
-    Rules defaults; // Keep default win/lose text if none was loaded.
+    Rules defaults;                                // if the file had no WIN/LOSE text, keep the default text
     if (fresh.winCount == 0) {
         fresh.winCount = defaults.winCount;
-        for (int i = 0; i < defaults.winCount; i++)
-            fresh.winText[i] = defaults.winText[i];
+        for (int i = 0; i < defaults.winCount; i++) fresh.winText[i] = defaults.winText[i];
     }
     if (fresh.loseCount == 0) {
         fresh.loseCount = defaults.loseCount;
-        for (int i = 0; i < defaults.loseCount; i++)
-            fresh.loseText[i] = defaults.loseText[i];
+        for (int i = 0; i < defaults.loseCount; i++) fresh.loseText[i] = defaults.loseText[i];
     }
-    if (fresh.startCred > fresh.maxCred)
-        fresh.startCred = fresh.maxCred;
+    if (fresh.startCred > fresh.maxCred) fresh.startCred = fresh.maxCred;
     rules = fresh;
     return true;
 }
 
+// about.txt and gamemenu.txt are shown exactly as written
 int LeaderBoard::loadTextLines(const string& filename, string*& lines) {
     lines = nullptr;
     ifstream in(filename.c_str());
-    if (!in.good())
-        return -1;
+    if (!in.good()) return -1;
     int count = 0;
     string line;
-    while (readLine(in, line))
-        count++;
+    while (readLine(in, line)) count++;
     lines = new string[count > 0 ? count : 1];
     ifstream again(filename.c_str());
     int i = 0;
-    while (i < count && readLine(again, line))
-        lines[i++] = line;
+    while (i < count && readLine(again, line)) lines[i++] = line;
     return count;
 }
 
-// leaderboard.txt
+// ---- leaderboard.txt -----------------------------------------------------------
 
+// Reads every valid line of the leaderboard (bad lines are ignored)
 int LeaderBoard::loadEntries(LeaderEntry*& out) const {
     out = nullptr;
-    ifstream in(leaderboardFile_.c_str());
-    if (!in.good())
-        return 0;
+    ifstream in(leaderboardFilePath.c_str());
+    if (!in.good()) return 0;                      // no file yet = first game ever
     int capacity = 0;
     string line;
-    while (readLine(in, line))
-        capacity++;
-    if (capacity == 0)
-        return 0;
+    while (readLine(in, line)) capacity++;
+    if (capacity == 0) return 0;
     out = new LeaderEntry[capacity];
-    ifstream again(leaderboardFile_.c_str());
+    ifstream again(leaderboardFilePath.c_str());
     string f[9];
     int count = 0;
     while (readLine(again, line)) {
         line = trim(line);
-        if (line.empty() || line[0] == '#')
-            continue;
-        if (splitLine(line, '|', f, 9) != 9)
-            continue;
+        if (line.empty() || line[0] == '#') continue;
+        if (splitLine(line, '|', f, 9) != 9) continue;
         LeaderEntry e;
         if (!toInt(f[0], e.seq) || !toInt(f[3], e.cred) || !toInt(f[4], e.ticks) || !toInt(f[5], e.crashes) ||
-            !toInt(f[6], e.hijacks) || !toInt(f[7], e.breaches))
-            continue;
-        if (f[2] != "WIN" && f[2] != "LOSE")
-            continue;
+            !toInt(f[6], e.hijacks) || !toInt(f[7], e.breaches)) continue;
+        if (f[2] != "WIN" && f[2] != "LOSE") continue;
         e.cro = f[1];
         e.result = f[2];
         e.date = f[8];
@@ -2234,57 +1771,44 @@ int LeaderBoard::loadEntries(LeaderEntry*& out) const {
     return count;
 }
 
-// Rank by win, credibility, ticks, date, then sequence.
+// The ranking rule: WIN beats LOSE, then higher credibility, then more ticks, then the newer date
 bool LeaderBoard::ranksBefore(const LeaderEntry& a, const LeaderEntry& b) {
     bool aWon = (a.result == "WIN"), bWon = (b.result == "WIN");
-    if (aWon != bWon)
-        return aWon;
-    if (a.cred != b.cred)
-        return a.cred > b.cred;
-    if (a.ticks != b.ticks)
-        return a.ticks > b.ticks;
-    if (a.date != b.date)
-        return a.date > b.date;
+    if (aWon != bWon) return aWon;
+    if (a.cred != b.cred) return a.cred > b.cred;
+    if (a.ticks != b.ticks) return a.ticks > b.ticks;
+    if (a.date != b.date) return a.date > b.date;
     return a.seq > b.seq;
 }
 
-// Append results without overwriting old games.
-bool LeaderBoard::saveResult(const string& commander, const string& result, int credibility, int ticks, int crashes,
-                             int hijacks, int breaches) {
+// Adds one line at the END of the file, so earlier 
+//results are never overwritten
+bool LeaderBoard::saveResult(const string& commander, const string& result, int credibility,
+                             int ticks, int crashes, int hijacks, int breaches) {
     LeaderEntry* old = nullptr;
-    int number = loadEntries(old) + 1;
+    int number = loadEntries(old) + 1;             // this game's number
     delete[] old;
-    ofstream out(leaderboardFile_.c_str(), ios::app);
-    if (!out.good()) {
-        cout << "  [warning] cannot write " << leaderboardFile_ << ".\n";
-        return false;
-    }
-    out << number << "|" << commander << "|" << result << "|" << credibility << "|" << ticks << "|" << crashes << "|"
-        << hijacks << "|" << breaches << "|" << currentDateTime() << "\n";
+    ofstream out(leaderboardFilePath.c_str(), ios::app);
+    if (!out.good()) { cout << "  [warning] cannot write " << leaderboardFilePath << ".\n"; return false; }
+    out << number << "|" << commander << "|" << result << "|" << credibility << "|" << ticks << "|"
+        << crashes << "|" << hijacks << "|" << breaches << "|" << currentDateTime() << "\n";
     return true;
 }
-
+// main leaderboard display class 
 void LeaderBoard::displayLeaderboard() const {
     LeaderEntry* entries = nullptr;
     int n = loadEntries(entries);
     cout << "============================ LEADERBOARD ============================\n";
-    if (n == 0) {
-        cout << "  No games recorded yet. Play a game first!\n";
-        delete[] entries;
-        return;
-    }
+    if (n == 0) { cout << "  No games recorded yet. Play a game first!\n"; delete[] entries; return; }
 
-    for (int i = 1; i < n; i++) { // Insertion sort by rank.
+    for (int i = 1; i < n; i++) {                  // insertion sort using the ranking rule
         LeaderEntry current = entries[i];
         int j = i - 1;
-        while (j >= 0 && ranksBefore(current, entries[j])) {
-            entries[j + 1] = entries[j];
-            j--;
-        }
+        while (j >= 0 && ranksBefore(current, entries[j])) { entries[j + 1] = entries[j]; j--; }
         entries[j + 1] = current;
     }
-    cout << padRight("Rank", 6) << padRight("CRO", 18) << padRight("Result", 7) << padRight("Cred", 6)
-         << padRight("Ticks", 6) << padRight("Crash", 6) << padRight("Hijack", 7) << padRight("Breach", 7) << "Date\n";
+    cout << padRight("Rank", 6) << padRight("CRO", 18) << padRight("Result", 7) << padRight("Cred", 6) << padRight("Ticks", 6)
+         << padRight("Crash", 6) << padRight("Hijack", 7) << padRight("Breach", 7) << "Date\n";
     for (int i = 0; i < n; i++)
         cout << padRight(to_string(i + 1), 6) << padRight(entries[i].cro, 18) << padRight(entries[i].result, 7)
              << padRight(to_string(entries[i].cred), 6) << padRight(to_string(entries[i].ticks), 6)
