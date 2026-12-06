@@ -1781,7 +1781,8 @@ bool LeaderBoard::ranksBefore(const LeaderEntry& a, const LeaderEntry& b) {
     return a.seq > b.seq;
 }
 
-// Adds one line at the END of the file, so earlier results are never overwritten
+// Adds one line at the END of the file, so earlier 
+//results are never overwritten
 bool LeaderBoard::saveResult(const string& commander, const string& result, int credibility,
                              int ticks, int crashes, int hijacks, int breaches) {
     LeaderEntry* old = nullptr;
@@ -1793,7 +1794,7 @@ bool LeaderBoard::saveResult(const string& commander, const string& result, int 
         << crashes << "|" << hijacks << "|" << breaches << "|" << currentDateTime() << "\n";
     return true;
 }
-
+// main leaderboard display class 
 void LeaderBoard::displayLeaderboard() const {
     LeaderEntry* entries = nullptr;
     int n = loadEntries(entries);
